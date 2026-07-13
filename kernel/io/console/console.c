@@ -96,6 +96,30 @@ void console_receive_char(i32 character)
     spinlock_release(&console.lock);
 }
 
+usize console_read_kernel(u8 *buf, usize len)
+{
+    usize n = 0;
+
+    spinlock_acquire(&console.lock);
+
+    while (n < len && console.read_index < console.write_index) {
+        u8 ch = console.input[
+            console.read_index % MINIRV_CONSOLE_INPUT_SIZE
+        ];
+
+        console.read_index++;
+        buf[n] = ch;
+        n++;
+
+        if (ch == '\n') {
+            break;
+        }
+    }
+
+    spinlock_release(&console.lock);
+    return n;
+}
+
 isize console_read(vaddr_t user_destination, usize length)
 {
     struct address_space *space;
@@ -205,3 +229,32 @@ isize console_write(vaddr_t user_source, usize length)
 
     return (isize)written;
 }
+
+#ifdef MINIRV_TEST
+usize console_test_read_index(void)
+{
+    usize idx;
+    spinlock_acquire(&console.lock);
+    idx = console.read_index;
+    spinlock_release(&console.lock);
+    return idx;
+}
+
+usize console_test_write_index(void)
+{
+    usize idx;
+    spinlock_acquire(&console.lock);
+    idx = console.write_index;
+    spinlock_release(&console.lock);
+    return idx;
+}
+
+usize console_test_edit_index(void)
+{
+    usize idx;
+    spinlock_acquire(&console.lock);
+    idx = console.edit_index;
+    spinlock_release(&console.lock);
+    return idx;
+}
+#endif

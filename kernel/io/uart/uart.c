@@ -17,6 +17,37 @@
 
 #define UART_IER_RX_ENABLE  0x01
 
+/*
+ * 寄存器访问层。
+ *
+ * 正式内核构建（MINIRV_TEST 未定义）直接通过 MMIO 访问 UART 硬件寄存器。
+ *
+ * 当定义 MINIRV_TEST 时，寄存器读写通过函数指针间接访问，
+ * 允许 Host 单元测试注入 mock 后端，无需真实硬件或 QEMU。
+ * 函数指针在测试入口设置，测试结束后恢复，不影响正式内核性能。
+ */
+#ifdef MINIRV_TEST
+
+uart_reg_read_fn  test_uart_read  = 0;
+uart_reg_write_fn test_uart_write = 0;
+
+static u8 uart_read_register(u32 offset)
+{
+    if (test_uart_read) {
+        return test_uart_read(offset);
+    }
+    return 0xFF;
+}
+
+static void uart_write_register(u32 offset, u8 value)
+{
+    if (test_uart_write) {
+        test_uart_write(offset, value);
+    }
+}
+
+#else
+
 static volatile u8 *uart_register(u32 offset)
 {
     return (volatile u8 *)(UART0_BASE + offset);
@@ -31,6 +62,8 @@ static void uart_write_register(u32 offset, u8 value)
 {
     *uart_register(offset) = value;
 }
+
+#endif
 
 void uart_init_early(void)
 {

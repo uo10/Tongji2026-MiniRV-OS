@@ -1,0 +1,7 @@
+# 测试构建产物
+test-console
+test-uart
+test-usercopy
+
+# 编译中间文件
+*.o

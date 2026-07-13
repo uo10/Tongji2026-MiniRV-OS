@@ -26,4 +26,26 @@ struct console_state {
  */
 void console_receive_char(i32 character);
 
+/*
+ * 非阻塞从控制台环形缓冲区读取数据到内核缓冲区。
+ * 不涉及用户空间复制，不调用 process_sleep。
+ *
+ * 返回：
+ *   读到的字节数（可能为 0，表示无可用数据）。
+ *   遇到 '\n' 时立即停止，'\n' 包含在返回数据中且包含在计数内。
+ *
+ * 内部自旋锁保护，调用方无需持锁。
+ */
+usize console_read_kernel(u8 *buf, usize len);
+
+#ifdef MINIRV_TEST
+/*
+ * 测试辅助：只读访问控制台状态，用于验证内部状态。
+ * 仅在 MINIRV_TEST 下可用。
+ */
+usize console_test_read_index(void);
+usize console_test_write_index(void);
+usize console_test_edit_index(void);
+#endif
+
 #endif
