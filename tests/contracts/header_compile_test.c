@@ -1,0 +1,27 @@
+#include "../../kernel/include/base/types.h"
+#include "../../kernel/include/base/constants.h"
+#include "../../kernel/include/base/error.h"
+
+#include "../../kernel/include/api/core/memory.h"
+#include "../../kernel/include/api/core/usercopy.h"
+#include "../../kernel/include/api/core/sync.h"
+#include "../../kernel/include/api/core/process.h"
+#include "../../kernel/include/api/core/scheduler.h"
+#include "../../kernel/include/api/core/trap.h"
+#include "../../kernel/include/api/core/syscall.h"
+
+#include "../../kernel/include/api/io/console.h"
+#include "../../kernel/include/api/io/storage.h"
+#include "../../kernel/include/api/io/filesystem.h"
+#include "../../kernel/include/api/io/process_io.h"
+#include "../../kernel/include/api/io/file_syscalls.h"
+
+#include "../../user/include/syscall_ids.h"
+#include "../../user/include/process_info.h"
+#include "../../user/include/system_info.h"
+
+int main(void)
+{
+  return 0;
+}
+
