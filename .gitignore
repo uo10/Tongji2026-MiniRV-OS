@@ -1,0 +1,22 @@
+# Build outputs
+build/
+out/
+dist/
+*.o
+*.a
+*.elf
+*.bin
+*.img
+*.iso
+*.map
+
+# Local tooling
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Host noise
+.DS_Store
+Thumbs.db
+
