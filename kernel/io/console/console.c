@@ -120,6 +120,39 @@ usize console_read_kernel(u8 *buf, usize len)
     return n;
 }
 
+isize console_try_read_kernel(u8 *buffer, usize length)
+{
+    usize n = 0;
+
+    if (length == 0) {
+        return 0;
+    }
+
+    spinlock_acquire(&console.lock);
+
+    if (console.read_index == console.write_index) {
+        spinlock_release(&console.lock);
+        return MINIRV_EAGAIN;
+    }
+
+    while (n < length && console.read_index < console.write_index) {
+        u8 ch = console.input[
+            console.read_index % MINIRV_CONSOLE_INPUT_SIZE
+        ];
+
+        console.read_index++;
+        buffer[n] = ch;
+        n++;
+
+        if (ch == '\n') {
+            break;
+        }
+    }
+
+    spinlock_release(&console.lock);
+    return (isize)n;
+}
+
 isize console_read(vaddr_t user_destination, usize length)
 {
     struct address_space *space;

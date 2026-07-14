@@ -1,7 +1,77 @@
 CC ?= cc
+
+# ============================================================
+# MiniRV-OS 顶层 Makefile（A/B 共同维护）
+#
+# 本文件只包含：
+#   1. 合约检查
+#   2. 子目录目标转发
+#   3. 顶层清理
+#
+# 复杂构建逻辑放在各自模块的 Makefile 中。
+# ============================================================
+
+# ---- 合约检查 ----
+
 CFLAGS_CONTRACTS := -std=c11 -Wall -Wextra -Werror -fsyntax-only
 
 .PHONY: check-contracts
 check-contracts:
 	$(CC) $(CFLAGS_CONTRACTS) tests/contracts/header_compile_test.c
 
+# ---- 内核构建（编译检查，完整链接需要 A 的 boot/ 和 kernel/core/） ----
+
+.PHONY: kernel
+kernel:
+	@echo "kernel build requires Member A's boot/ and kernel/core/"
+	@echo "Available test targets:"
+	@echo "  make test-io                  - Host unit tests (UART/Console)"
+	@echo "  make test-qemu-console-poll   - QEMU polling smoke test"
+
+# ---- 正常 QEMU 运行（需要 A 的 boot/ 和 kernel/core/） ----
+
+.PHONY: qemu
+qemu:
+	@echo "qemu requires Member A's boot/ and kernel/core/"
+
+# ---- Host 单元测试（转发到 tests/host/） ----
+
+.PHONY: test-console test-uart test-usercopy test-io
+
+test-console:
+	$(MAKE) -C tests/host console
+
+test-uart:
+	$(MAKE) -C tests/host uart
+
+test-usercopy:
+	$(MAKE) -C tests/host usercopy
+
+test-io:
+	$(MAKE) -C tests/host io
+
+# ---- QEMU 轮询冒烟测试（转发到 tests/qemu/） ----
+
+.PHONY: test-qemu-console-poll
+test-qemu-console-poll:
+	$(MAKE) -C tests/qemu test
+
+# ---- 全部可用测试 ----
+
+.PHONY: test-all
+test-all: check-contracts test-io
+	@echo "=== All available tests passed ==="
+
+# ---- 清理 ----
+
+.PHONY: clean clean-test
+
+clean:
+	$(MAKE) -C tests/host clean
+	$(MAKE) -C tests/qemu clean
+	rm -rf build/
+
+clean-test:
+	$(MAKE) -C tests/host clean
+	$(MAKE) -C tests/qemu clean
+	rm -rf build/

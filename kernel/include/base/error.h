@@ -11,7 +11,8 @@ enum minirv_error {
   MINIRV_EFAULT   = -6,
   MINIRV_ENOSPC   = -7,
   MINIRV_EEXIST   = -8,
-  MINIRV_ENOSYS   = -9
+  MINIRV_ENOSYS   = -9,
+  MINIRV_EAGAIN   = -10
 };
 
 #endif

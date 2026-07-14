@@ -38,6 +38,21 @@ void console_receive_char(i32 character);
  */
 usize console_read_kernel(u8 *buf, usize len);
 
+/*
+ * 非阻塞尝试从控制台环形缓冲区读取数据到内核缓冲区。
+ *
+ * 与 console_read_kernel 相同的读取语义，但返回值使用 isize：
+ *   > 0：读到的字节数
+ *   == 0：length == 0
+ *   -MINIRV_EAGAIN：当前无已提交数据
+ *
+ * 不访问用户地址，不调用 copy_to_user，不调用 process_sleep。
+ * 保持正常 Console 索引语义。
+ *
+ * 内部自旋锁保护，调用方无需持锁。
+ */
+isize console_try_read_kernel(u8 *buffer, usize length);
+
 #ifdef MINIRV_TEST
 /*
  * 测试辅助：只读访问控制台状态，用于验证内部状态。

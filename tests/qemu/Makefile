@@ -1,0 +1,80 @@
+# tests/qemu/Makefile — QEMU 轮询冒烟测试构建（B 维护）
+#
+# 使用 RISC-V 交叉编译器构建专用测试内核，
+# 启动 QEMU 并通过 Python 脚本自动验证 UART→Console polling 链路。
+#
+# 此测试不依赖：
+#   - 成员 A 的 boot/ 和 kernel/core/
+#   - Trap / PLIC / 用户进程 / 文件系统 / Shell
+#
+# 测试使用本目录下的最小启动代码和桩实现。
+
+RISCV_CC      := riscv64-unknown-elf-gcc
+QEMU          := qemu-system-riscv64
+BUILD_DIR     := ../../build
+TEST_KERNEL_ELF := $(BUILD_DIR)/test-kernel.elf
+
+# RISC-V C 文件编译标志
+# 注意：不定义 MINIRV_TEST（使用真实 MMIO 访问）
+TEST_CFLAGS := -std=c11 -Wall -Wextra -Werror \
+               -DMINIRV_CONSOLE_POLL_TEST \
+               -I ../.. \
+               -include stubs/kernel_stubs.h \
+               -mcmodel=medany \
+               -ffreestanding \
+               -nostdlib \
+               -fno-builtin
+
+# RISC-V 汇编编译标志（不含 -include 和 -std=c11）
+TEST_ASFLAGS := -DMINIRV_CONSOLE_POLL_TEST \
+                -I ../.. \
+                -mcmodel=medany \
+                -ffreestanding \
+                -nostdlib
+
+# 测试内核对象文件
+TEST_OBJS := $(BUILD_DIR)/start.o \
+             $(BUILD_DIR)/kernel_stubs.o \
+             $(BUILD_DIR)/console_poll_test.o \
+             $(BUILD_DIR)/uart.o \
+             $(BUILD_DIR)/console.o
+
+.PHONY: test clean
+
+# ---- 顶层入口：构建 + 运行 ----
+test: $(TEST_KERNEL_ELF)
+	@echo "=== Starting QEMU Console Polling Smoke Test ==="
+	python3 ../../scripts/test_console_poll.py --kernel $(TEST_KERNEL_ELF) --timeout 10
+
+# ---- 链接测试内核 ----
+$(TEST_KERNEL_ELF): $(TEST_OBJS)
+	$(RISCV_CC) $(TEST_CFLAGS) -T test-kernel.ld -nostdlib -o $@ $^
+
+# ---- RISC-V 汇编 ----
+$(BUILD_DIR)/start.o: start.S
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(TEST_ASFLAGS) -c -o $@ $<
+
+# ---- 测试桩 ----
+$(BUILD_DIR)/kernel_stubs.o: stubs/kernel_stubs.c
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(TEST_CFLAGS) -c -o $@ $<
+
+# ---- 测试入口 ----
+$(BUILD_DIR)/console_poll_test.o: console_poll_test.c
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(TEST_CFLAGS) -c -o $@ $<
+
+# ---- UART 生产代码（真实 MMIO，非 mock） ----
+$(BUILD_DIR)/uart.o: ../../kernel/io/uart/uart.c
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(TEST_CFLAGS) -c -o $@ $<
+
+# ---- Console 生产代码 ----
+$(BUILD_DIR)/console.o: ../../kernel/io/console/console.c
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(TEST_CFLAGS) -c -o $@ $<
+
+# ---- 清理 ----
+clean:
+	rm -rf $(BUILD_DIR)

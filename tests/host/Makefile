@@ -3,6 +3,12 @@ CC ?= cc
 # 从 tests/host/ 向上两级到仓库根目录，供 kernel 下的 #include 使用
 CFLAGS_TEST := -std=c11 -Wall -Wextra -Werror -DMINIRV_TEST -I ../..
 
+# Host 测试尽量启用 sanitizer；若平台不支持可注释或设置 SANITIZE=0
+SANITIZE ?= 1
+ifeq ($(SANITIZE),1)
+CFLAGS_TEST += -fsanitize=address,undefined
+endif
+
 # 强制包含 mock_spinlock.h，为生产代码提供完整的 struct spinlock 定义
 TEST_PREAMBLE := -include mocks/mock_spinlock.h
 
