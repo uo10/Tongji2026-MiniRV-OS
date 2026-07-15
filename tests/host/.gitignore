@@ -2,6 +2,7 @@
 test-console
 test-uart
 test-usercopy
+test-mkfs
 
 # 编译中间文件
 *.o

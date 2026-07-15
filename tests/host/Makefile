@@ -1,7 +1,8 @@
 CC ?= cc
 
 # 从 tests/host/ 向上两级到仓库根目录，供 kernel 下的 #include 使用
-CFLAGS_TEST := -std=c11 -Wall -Wextra -Werror -DMINIRV_TEST -I ../..
+CFLAGS_TEST := -std=c11 -Wall -Wextra -Werror \
+	-DMINIRV_TEST -D_POSIX_C_SOURCE=200809L -I ../..
 
 # Host 测试尽量启用 sanitizer；若平台不支持可注释或设置 SANITIZE=0
 SANITIZE ?= 1
@@ -20,7 +21,7 @@ MOCK_OBJS := mocks/mock_spinlock.o \
 PROD_OBJS  := ../../kernel/io/uart/uart.o \
               ../../kernel/io/console/console.o
 
-.PHONY: all console uart usercopy io clean
+.PHONY: all console uart usercopy mkfs io clean
 
 all: io
 
@@ -36,6 +37,10 @@ usercopy: $(MOCK_OBJS) $(PROD_OBJS) test_usercopy.o
 	$(CC) $(CFLAGS_TEST) -o test-usercopy $^
 	./test-usercopy
 
+mkfs: test_mkfs.o ../../build/mkfs
+	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
+	./test-mkfs ../../build/mkfs
+
 io: console uart usercopy
 	@echo "=== All I/O tests passed ==="
 
@@ -46,6 +51,9 @@ io: console uart usercopy
 
 ../../kernel/io/console/console.o: ../../kernel/io/console/console.c
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
+../../build/mkfs:
+	$(MAKE) -C ../.. mkfs
 
 # ---- Mock / 测试对象 ----
 
@@ -58,5 +66,5 @@ test_%.o: test_%.c test_utils.h
 # ---- 清理 ----
 
 clean:
-	rm -f test-console test-uart test-usercopy
-	rm -f $(MOCK_OBJS) $(PROD_OBJS) test_console.o test_uart.o test_usercopy.o
+	rm -f test-console test-uart test-usercopy test-mkfs
+	rm -f $(MOCK_OBJS) $(PROD_OBJS) test_console.o test_uart.o test_usercopy.o test_mkfs.o

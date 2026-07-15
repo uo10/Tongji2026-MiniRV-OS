@@ -59,7 +59,7 @@ test-qemu-console-poll:
 # ---- 全部可用测试 ----
 
 .PHONY: test-all
-test-all: check-contracts test-io
+test-all: check-contracts test-io test-mkfs
 	@echo "=== All available tests passed ==="
 
 # ---- 清理 ----
@@ -69,9 +69,23 @@ test-all: check-contracts test-io
 clean:
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
+	$(MAKE) -C mkfs clean
 	rm -rf build/
 
 clean-test:
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
 	rm -rf build/
+
+# ---- mkfs 与文件系统镜像（转发到 mkfs/） ----
+
+.PHONY: mkfs fs-image test-mkfs
+
+mkfs:
+	$(MAKE) -C mkfs all
+
+fs-image:
+	$(MAKE) -C mkfs fs-image
+
+test-mkfs: mkfs
+	$(MAKE) -C tests/host mkfs

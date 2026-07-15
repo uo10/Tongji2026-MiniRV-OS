@@ -16,6 +16,8 @@
 #include "../../kernel/include/api/io/process_io.h"
 #include "../../kernel/include/api/io/file_syscalls.h"
 
+#include "../../kernel/io/filesystem/fs_format.h"
+
 #include "../../user/include/syscall_ids.h"
 #include "../../user/include/process_info.h"
 #include "../../user/include/system_info.h"
@@ -24,4 +26,3 @@ int main(void)
 {
   return 0;
 }
-
