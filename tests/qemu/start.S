@@ -1,13 +1,13 @@
 #
 # start.S — QEMU 测试专用最小 RISC-V 启动代码
 #
-# 仅用于 MINIRV_CONSOLE_POLL_TEST 测试内核。
+# 用于 MINIRV_CONSOLE_POLL_TEST 或 MINIRV_BLOCK_DEVICE_TEST 测试内核。
 # 不替代 boot/ 下的正式启动代码。
 #
 # 职责：
 #   1. 设置启动栈
 #   2. 清零 BSS
-#   3. 跳转到 console_poll_test_run()
+#   3. 跳转到对应的测试入口
 #   4. 永不返回
 #
 # QEMU virt 机器：
@@ -36,8 +36,12 @@ bss_clear:
     blt a0, a1, bss_clear
 bss_done:
 
-    # 跳转到测试入口
+    # 跳转到当前构建选择的测试入口
+#ifdef MINIRV_BLOCK_DEVICE_TEST
+    call block_device_test_run
+#else
     call console_poll_test_run
+#endif
 
 halt:
     # 自旋等待
@@ -51,4 +55,3 @@ halt:
 _stack_bottom:
     .skip 4096
 _stack_top:
-

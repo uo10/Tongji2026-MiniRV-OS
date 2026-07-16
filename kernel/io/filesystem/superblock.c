@@ -1,0 +1,161 @@
+#include "../../include/api/io/storage.h"
+#include "../../include/base/error.h"
+#include "../../include/base/types.h"
+#include "fs_format.h"
+#include "superblock_internal.h"
+
+#define MINIRV_SUPERBLOCK_BLOCK 1U
+
+static struct minirv_superblock
+    loaded_superblock;
+
+static i32 superblock_loaded;
+
+/*
+ * 内核内存复制。
+ *
+ * 如果项目已有 memory_copy/memcpy，请直接使用已有实现，
+ * 并删除本地函数。
+ */
+static void superblock_copy_memory(
+    void *destination,
+    const void *source,
+    usize length)
+{
+    u8 *destination_bytes;
+    const u8 *source_bytes;
+    usize index;
+
+    destination_bytes = (u8 *)destination;
+    source_bytes = (const u8 *)source;
+
+    for (index = 0; index < length; index++)
+    {
+        destination_bytes[index] =
+            source_bytes[index];
+    }
+}
+
+/*
+ * 验证超级块字段是否与当前内核格式一致。
+ */
+static i32 validate_superblock(
+    const struct minirv_superblock *superblock)
+{
+    if (
+        superblock->magic !=
+        MINIRV_FS_MAGIC)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->block_size !=
+        MINIRV_FS_BLOCK_SIZE)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->inode_count <=
+        MINIRV_FS_ROOT_INODE)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (superblock->inode_start != 2U)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->bitmap_start !=
+        superblock->inode_start +
+            superblock->inode_blocks)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->data_start !=
+        superblock->bitmap_start +
+            superblock->bitmap_blocks)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->data_start >=
+        superblock->total_blocks)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->data_blocks !=
+        superblock->total_blocks -
+            superblock->data_start)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        (u64)superblock->total_blocks >
+        block_device_capacity_blocks())
+    {
+        return MINIRV_EINVAL;
+    }
+
+    return MINIRV_OK;
+}
+
+/*
+ * 从文件系统 Block 1 加载超级块。
+ */
+i32 filesystem_load_superblock(void)
+{
+    u8 block[MINIRV_FS_BLOCK_SIZE];
+    i32 result;
+
+    superblock_loaded = 0;
+
+    result = block_device_read(
+        MINIRV_SUPERBLOCK_BLOCK,
+        block);
+
+    if (result < 0)
+    {
+        return result;
+    }
+
+    superblock_copy_memory(
+        &loaded_superblock,
+        block,
+        sizeof(loaded_superblock));
+
+    result = validate_superblock(
+        &loaded_superblock);
+
+    if (result < 0)
+    {
+        return result;
+    }
+
+    superblock_loaded = 1;
+
+    return MINIRV_OK;
+}
+
+/*
+ * 返回缓存的超级块。
+ */
+const struct minirv_superblock *
+filesystem_get_superblock(void)
+{
+    if (superblock_loaded == 0)
+    {
+        return 0;
+    }
+
+    return &loaded_superblock;
+}

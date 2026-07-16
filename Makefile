@@ -50,11 +50,28 @@ test-usercopy:
 test-io:
 	$(MAKE) -C tests/host io
 
+# ---- kernel/io 存储模块编译检查（转发到 kernel/io/） ----
+
+.PHONY: check-block-device check-superblock check-storage
+
+check-block-device:
+	$(MAKE) -C kernel/io block-device
+
+check-superblock:
+	$(MAKE) -C kernel/io superblock
+
+check-storage:
+	$(MAKE) -C kernel/io storage
+
 # ---- QEMU 轮询冒烟测试（转发到 tests/qemu/） ----
 
 .PHONY: test-qemu-console-poll
 test-qemu-console-poll:
 	$(MAKE) -C tests/qemu test
+
+.PHONY: test-qemu-block-device
+test-qemu-block-device:
+	$(MAKE) -C tests/qemu test-block-device
 
 # ---- 全部可用测试 ----
 
@@ -67,6 +84,7 @@ test-all: check-contracts test-io test-mkfs
 .PHONY: clean clean-test
 
 clean:
+	$(MAKE) -C kernel/io clean
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
 	$(MAKE) -C mkfs clean
