@@ -21,7 +21,12 @@ MOCK_OBJS := mocks/mock_spinlock.o \
 PROD_OBJS  := ../../kernel/io/uart/uart.o \
               ../../kernel/io/console/console.o
 
-.PHONY: all console uart usercopy mkfs io clean
+BUFFER_CACHE_OBJS := mocks/mock_spinlock.o \
+	                 mocks/mock_block_device.o \
+	                 ../../build/host/buffer_cache.o \
+	                 test_buffer_cache.o
+
+.PHONY: all console uart usercopy buffer-cache mkfs io clean
 
 all: io
 
@@ -37,11 +42,15 @@ usercopy: $(MOCK_OBJS) $(PROD_OBJS) test_usercopy.o
 	$(CC) $(CFLAGS_TEST) -o test-usercopy $^
 	./test-usercopy
 
+buffer-cache: $(BUFFER_CACHE_OBJS)
+	$(CC) $(CFLAGS_TEST) -o test-buffer-cache $^
+	./test-buffer-cache
+
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
 	./test-mkfs ../../build/mkfs
 
-io: console uart usercopy
+io: console uart usercopy buffer-cache
 	@echo "=== All I/O tests passed ==="
 
 # ---- 生产代码以测试模式编译 ----
@@ -52,6 +61,11 @@ io: console uart usercopy
 ../../kernel/io/console/console.o: ../../kernel/io/console/console.c
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+../../build/host/buffer_cache.o: ../../kernel/io/buffer_cache/buffer_cache.c \
+		../../kernel/io/buffer_cache/buffer_cache_internal.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 ../../build/mkfs:
 	$(MAKE) -C ../.. mkfs
 
@@ -60,11 +74,19 @@ io: console uart usercopy
 mocks/%.o: mocks/%.c
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
+mocks/mock_block_device.o: mocks/mock_block_device.c mocks/mock_block_device.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
+test_buffer_cache.o: test_buffer_cache.c test_utils.h mocks/mock_block_device.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 test_%.o: test_%.c test_utils.h
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
 # ---- 清理 ----
 
 clean:
-	rm -f test-console test-uart test-usercopy test-mkfs
-	rm -f $(MOCK_OBJS) $(PROD_OBJS) test_console.o test_uart.o test_usercopy.o test_mkfs.o
+	rm -f test-console test-uart test-usercopy test-buffer-cache test-mkfs
+	rm -f $(MOCK_OBJS) mocks/mock_block_device.o $(PROD_OBJS) \
+		../../build/host/buffer_cache.o test_console.o test_uart.o \
+		test_usercopy.o test_buffer_cache.o test_mkfs.o

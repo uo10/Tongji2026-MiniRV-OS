@@ -188,6 +188,11 @@ void block_device_test_run(void)
         test_fail("device-capacity");
     }
 
+    if (buffer_cache_system_init() != MINIRV_OK)
+    {
+        test_fail("buffer-cache-init");
+    }
+
     verify_superblock();
     verify_root_directory();
     verify_last_block_io();

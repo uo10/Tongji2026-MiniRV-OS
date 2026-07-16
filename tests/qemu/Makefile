@@ -37,6 +37,7 @@ TEST_ASFLAGS := -DMINIRV_CONSOLE_POLL_TEST \
 BLOCK_TEST_CFLAGS := -std=c11 -Wall -Wextra -Werror \
 	-DMINIRV_BLOCK_DEVICE_TEST \
 	-I ../.. \
+	-include stubs/kernel_stubs.h \
 	-mcmodel=medany \
 	-ffreestanding \
 	-nostdlib \
@@ -56,8 +57,10 @@ TEST_OBJS := $(BUILD_DIR)/start.o \
              $(BUILD_DIR)/console.o
 
 BLOCK_TEST_OBJS := $(BUILD_DIR)/block-test-start.o \
+	$(BUILD_DIR)/block-test-kernel-stubs.o \
 	$(BUILD_DIR)/block-device-test.o \
 	$(BUILD_DIR)/block-test-virtio-blk.o \
+	$(BUILD_DIR)/block-test-buffer-cache.o \
 	$(BUILD_DIR)/block-test-superblock.o
 
 .PHONY: test test-block-device block-image clean
@@ -98,6 +101,10 @@ $(BUILD_DIR)/kernel_stubs.o: stubs/kernel_stubs.c
 	@mkdir -p $(BUILD_DIR)
 	$(RISCV_CC) $(TEST_CFLAGS) -c -o $@ $<
 
+$(BUILD_DIR)/block-test-kernel-stubs.o: stubs/kernel_stubs.c stubs/kernel_stubs.h
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
+
 # ---- 测试入口 ----
 $(BUILD_DIR)/console_poll_test.o: console_poll_test.c
 	@mkdir -p $(BUILD_DIR)
@@ -113,9 +120,19 @@ $(BUILD_DIR)/block-test-virtio-blk.o: ../../kernel/io/block/virtio_blk.c \
 	@mkdir -p $(BUILD_DIR)
 	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
 
+$(BUILD_DIR)/block-test-buffer-cache.o: ../../kernel/io/buffer_cache/buffer_cache.c \
+		../../kernel/io/buffer_cache/buffer_cache_internal.h \
+		../../kernel/io/filesystem/fs_format.h \
+		../../kernel/include/api/core/sync.h \
+		../../kernel/include/api/io/storage.h \
+		../../kernel/include/base/error.h
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
+
 $(BUILD_DIR)/block-test-superblock.o: ../../kernel/io/filesystem/superblock.c \
 		../../kernel/io/filesystem/superblock_internal.h \
-		../../kernel/io/filesystem/fs_format.h
+		../../kernel/io/filesystem/fs_format.h \
+		../../kernel/io/buffer_cache/buffer_cache_internal.h
 	@mkdir -p $(BUILD_DIR)
 	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
 

@@ -36,7 +36,7 @@ qemu:
 
 # ---- Host 单元测试（转发到 tests/host/） ----
 
-.PHONY: test-console test-uart test-usercopy test-io
+.PHONY: test-console test-uart test-usercopy test-buffer-cache test-io
 
 test-console:
 	$(MAKE) -C tests/host console
@@ -47,15 +47,21 @@ test-uart:
 test-usercopy:
 	$(MAKE) -C tests/host usercopy
 
+test-buffer-cache:
+	$(MAKE) -C tests/host buffer-cache
+
 test-io:
 	$(MAKE) -C tests/host io
 
 # ---- kernel/io 存储模块编译检查（转发到 kernel/io/） ----
 
-.PHONY: check-block-device check-superblock check-storage
+.PHONY: check-block-device check-buffer-cache check-superblock check-storage
 
 check-block-device:
 	$(MAKE) -C kernel/io block-device
+
+check-buffer-cache:
+	$(MAKE) -C kernel/io buffer-cache
 
 check-superblock:
 	$(MAKE) -C kernel/io superblock
