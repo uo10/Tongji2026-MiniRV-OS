@@ -8,7 +8,8 @@ RISCV_CC ?= riscv64-unknown-elf-gcc
 ROOT_DIR := ../..
 BUILD_DIR ?= $(ROOT_DIR)/build/io
 
-KERNEL_CPPFLAGS := -I$(ROOT_DIR) -I$(ROOT_DIR)/kernel/include
+KERNEL_CPPFLAGS := -I$(ROOT_DIR) -I$(ROOT_DIR)/kernel/include \
+	-include $(ROOT_DIR)/kernel/kernel_build_helper.h
 KERNEL_CFLAGS := -std=c11 -Wall -Wextra -Werror \
 	-mcmodel=medany \
 	-ffreestanding \
@@ -22,21 +23,35 @@ BLOCK_HEADERS := block/virtio_blk_internal.h \
 	filesystem/fs_format.h
 BLOCK_OBJECT := $(BUILD_DIR)/virtio_blk.o
 
+BUFFER_CACHE_SOURCE := buffer_cache/buffer_cache.c
+BUFFER_CACHE_HEADERS := buffer_cache/buffer_cache_internal.h \
+	filesystem/fs_format.h \
+	$(ROOT_DIR)/kernel/kernel_build_helper.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
+	$(ROOT_DIR)/kernel/include/api/io/storage.h \
+	$(ROOT_DIR)/kernel/include/base/error.h
+BUFFER_CACHE_OBJECT := $(BUILD_DIR)/buffer_cache.o
+
 SUPERBLOCK_SOURCE := filesystem/superblock.c
 SUPERBLOCK_HEADERS := filesystem/superblock_internal.h \
 	filesystem/fs_format.h \
+	buffer_cache/buffer_cache_internal.h \
+	$(ROOT_DIR)/kernel/kernel_build_helper.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
 	$(ROOT_DIR)/kernel/include/api/io/storage.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 SUPERBLOCK_OBJECT := $(BUILD_DIR)/superblock.o
 
-.PHONY: all storage block-device superblock clean
+.PHONY: all storage block-device buffer-cache superblock clean
 
 all: storage
 
-storage: block-device superblock
+storage: block-device buffer-cache superblock
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
+
+buffer-cache: $(BUFFER_CACHE_OBJECT)
 
 superblock: $(SUPERBLOCK_OBJECT)
 
@@ -46,8 +61,11 @@ $(BUILD_DIR):
 $(BLOCK_OBJECT): $(BLOCK_SOURCE) $(BLOCK_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
+$(BUFFER_CACHE_OBJECT): $(BUFFER_CACHE_SOURCE) $(BUFFER_CACHE_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
 $(SUPERBLOCK_OBJECT): $(SUPERBLOCK_SOURCE) $(SUPERBLOCK_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f $(BLOCK_OBJECT) $(SUPERBLOCK_OBJECT)
+	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT)

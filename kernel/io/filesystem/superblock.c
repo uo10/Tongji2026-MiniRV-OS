@@ -1,6 +1,7 @@
 #include "../../include/api/io/storage.h"
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
+#include "../buffer_cache/buffer_cache_internal.h"
 #include "fs_format.h"
 #include "superblock_internal.h"
 
@@ -110,28 +111,33 @@ static i32 validate_superblock(
 }
 
 /*
- * 从文件系统 Block 1 加载超级块。
+ * 从 Block Cache 加载 Superblock。
  */
 i32 filesystem_load_superblock(void)
 {
-    u8 block[MINIRV_FS_BLOCK_SIZE];
+    struct minirv_buffer *buffer;
     i32 result;
 
     superblock_loaded = 0;
 
-    result = block_device_read(
-        MINIRV_SUPERBLOCK_BLOCK,
-        block);
+    buffer = buffer_read(
+        MINIRV_SUPERBLOCK_BLOCK);
 
-    if (result < 0)
+    if (buffer == 0)
     {
-        return result;
+        return MINIRV_EIO;
     }
 
     superblock_copy_memory(
         &loaded_superblock,
-        block,
+        buffer->data,
         sizeof(loaded_superblock));
+
+    /*
+     * 数据已经复制到 loaded_superblock，
+     * 立即释放缓存块。
+     */
+    buffer_release(buffer);
 
     result = validate_superblock(
         &loaded_superblock);
