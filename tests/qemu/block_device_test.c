@@ -2,6 +2,7 @@
 #include "../../kernel/include/base/error.h"
 #include "../../kernel/include/base/types.h"
 #include "../../kernel/io/filesystem/fs_format.h"
+#include "../../kernel/io/filesystem/bitmap_internal.h"
 #include "../../kernel/io/filesystem/superblock_internal.h"
 #include "block_device_test.h"
 
@@ -88,11 +89,6 @@ static void verify_superblock(void)
 {
     const struct minirv_superblock *superblock;
 
-    if (filesystem_load_superblock() != MINIRV_OK)
-    {
-        test_fail("load-superblock");
-    }
-
     superblock = filesystem_get_superblock();
 
     if (
@@ -104,6 +100,37 @@ static void verify_superblock(void)
         superblock->data_start != 16U)
     {
         test_fail("superblock-fields");
+    }
+}
+
+static void verify_bitmap(void)
+{
+    u32 allocated_block;
+
+    if (bitmap_test(16U) != 1)
+    {
+        test_fail("bitmap-root-used");
+    }
+
+    if (
+        bitmap_alloc(&allocated_block) != MINIRV_OK ||
+        allocated_block != 17U ||
+        bitmap_test(allocated_block) != 1)
+    {
+        test_fail("bitmap-alloc");
+    }
+
+    if (bitmap_flush() != MINIRV_OK)
+    {
+        test_fail("bitmap-flush-allocated");
+    }
+
+    if (
+        bitmap_free(allocated_block) != MINIRV_OK ||
+        bitmap_test(allocated_block) != 0 ||
+        bitmap_flush() != MINIRV_OK)
+    {
+        test_fail("bitmap-free");
     }
 }
 
@@ -193,7 +220,13 @@ void block_device_test_run(void)
         test_fail("buffer-cache-init");
     }
 
+    if (filesystem_init_early() != MINIRV_OK)
+    {
+        test_fail("filesystem-init-early");
+    }
+
     verify_superblock();
+    verify_bitmap();
     verify_root_directory();
     verify_last_block_io();
 

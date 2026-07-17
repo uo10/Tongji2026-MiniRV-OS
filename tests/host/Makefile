@@ -26,7 +26,14 @@ BUFFER_CACHE_OBJS := mocks/mock_spinlock.o \
 	                 ../../build/host/buffer_cache.o \
 	                 test_buffer_cache.o
 
-.PHONY: all console uart usercopy buffer-cache mkfs io clean
+BITMAP_OBJS := mocks/mock_spinlock.o \
+	           mocks/mock_block_device.o \
+	           mocks/mock_superblock.o \
+	           ../../build/host/buffer_cache.o \
+	           ../../build/host/bitmap.o \
+	           test_bitmap.o
+
+.PHONY: all console uart usercopy buffer-cache bitmap mkfs io clean
 
 all: io
 
@@ -46,11 +53,15 @@ buffer-cache: $(BUFFER_CACHE_OBJS)
 	$(CC) $(CFLAGS_TEST) -o test-buffer-cache $^
 	./test-buffer-cache
 
+bitmap: $(BITMAP_OBJS)
+	$(CC) $(CFLAGS_TEST) -o test-bitmap $^
+	./test-bitmap
+
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
 	./test-mkfs ../../build/mkfs
 
-io: console uart usercopy buffer-cache
+io: console uart usercopy buffer-cache bitmap
 	@echo "=== All I/O tests passed ==="
 
 # ---- 生产代码以测试模式编译 ----
@@ -63,6 +74,12 @@ io: console uart usercopy buffer-cache
 
 ../../build/host/buffer_cache.o: ../../kernel/io/buffer_cache/buffer_cache.c \
 		../../kernel/io/buffer_cache/buffer_cache_internal.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
+../../build/host/bitmap.o: ../../kernel/io/filesystem/bitmap.c \
+		../../kernel/io/filesystem/bitmap_internal.h \
+		../../kernel/io/filesystem/superblock_internal.h
 	mkdir -p ../../build/host
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
@@ -80,13 +97,18 @@ mocks/mock_block_device.o: mocks/mock_block_device.c mocks/mock_block_device.h
 test_buffer_cache.o: test_buffer_cache.c test_utils.h mocks/mock_block_device.h
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+test_bitmap.o: test_bitmap.c test_utils.h mocks/mock_block_device.h \
+		mocks/mock_superblock.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 test_%.o: test_%.c test_utils.h
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
 # ---- 清理 ----
 
 clean:
-	rm -f test-console test-uart test-usercopy test-buffer-cache test-mkfs
-	rm -f $(MOCK_OBJS) mocks/mock_block_device.o $(PROD_OBJS) \
-		../../build/host/buffer_cache.o test_console.o test_uart.o \
-		test_usercopy.o test_buffer_cache.o test_mkfs.o
+	rm -f test-console test-uart test-usercopy test-buffer-cache test-bitmap test-mkfs
+	rm -f $(MOCK_OBJS) mocks/mock_block_device.o mocks/mock_superblock.o \
+		$(PROD_OBJS) ../../build/host/buffer_cache.o \
+		../../build/host/bitmap.o test_console.o test_uart.o \
+		test_usercopy.o test_buffer_cache.o test_bitmap.o test_mkfs.o

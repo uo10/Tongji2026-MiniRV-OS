@@ -61,7 +61,8 @@ BLOCK_TEST_OBJS := $(BUILD_DIR)/block-test-start.o \
 	$(BUILD_DIR)/block-device-test.o \
 	$(BUILD_DIR)/block-test-virtio-blk.o \
 	$(BUILD_DIR)/block-test-buffer-cache.o \
-	$(BUILD_DIR)/block-test-superblock.o
+	$(BUILD_DIR)/block-test-superblock.o \
+	$(BUILD_DIR)/block-test-bitmap.o
 
 .PHONY: test test-block-device block-image clean
 
@@ -131,8 +132,18 @@ $(BUILD_DIR)/block-test-buffer-cache.o: ../../kernel/io/buffer_cache/buffer_cach
 
 $(BUILD_DIR)/block-test-superblock.o: ../../kernel/io/filesystem/superblock.c \
 		../../kernel/io/filesystem/superblock_internal.h \
+		../../kernel/io/filesystem/bitmap_internal.h \
 		../../kernel/io/filesystem/fs_format.h \
 		../../kernel/io/buffer_cache/buffer_cache_internal.h
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/block-test-bitmap.o: ../../kernel/io/filesystem/bitmap.c \
+		../../kernel/io/filesystem/bitmap_internal.h \
+		../../kernel/io/filesystem/superblock_internal.h \
+		../../kernel/io/filesystem/fs_format.h \
+		../../kernel/io/buffer_cache/buffer_cache_internal.h \
+		../../kernel/include/base/error.h
 	@mkdir -p $(BUILD_DIR)
 	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
 

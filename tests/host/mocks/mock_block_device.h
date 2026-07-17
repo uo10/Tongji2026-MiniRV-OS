@@ -11,6 +11,12 @@ void mock_block_device_reenter_read(u32 block_number);
 void mock_block_device_reenter_during_write(
     u32 written_block,
     u32 requested_block);
+void mock_block_device_set_block(
+    u32 block_number,
+    const void *source);
+void mock_block_device_get_block(
+    u32 block_number,
+    void *destination);
 
 extern u32 mock_block_read_count;
 extern u32 mock_block_write_count;

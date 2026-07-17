@@ -64,6 +64,32 @@ void mock_block_device_reenter_during_write(
     mock_reentrant_buffer = 0;
 }
 
+void mock_block_device_set_block(
+    u32 block_number,
+    const void *source)
+{
+    if (block_number < MOCK_BLOCK_COUNT && source != 0)
+    {
+        memcpy(
+            mock_blocks[block_number],
+            source,
+            MINIRV_FS_BLOCK_SIZE);
+    }
+}
+
+void mock_block_device_get_block(
+    u32 block_number,
+    void *destination)
+{
+    if (block_number < MOCK_BLOCK_COUNT && destination != 0)
+    {
+        memcpy(
+            destination,
+            mock_blocks[block_number],
+            MINIRV_FS_BLOCK_SIZE);
+    }
+}
+
 i32 block_device_system_init(void)
 {
     return MINIRV_OK;
