@@ -2,6 +2,7 @@
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
 #include "../buffer_cache/buffer_cache_internal.h"
+#include "bitmap_internal.h"
 #include "fs_format.h"
 #include "superblock_internal.h"
 
@@ -164,4 +165,17 @@ filesystem_get_superblock(void)
     }
 
     return &loaded_superblock;
+}
+
+i32 filesystem_init_early(void)
+{
+    i32 result;
+
+    result = filesystem_load_superblock();
+    if (result < 0)
+    {
+        return result;
+    }
+
+    return bitmap_init();
 }

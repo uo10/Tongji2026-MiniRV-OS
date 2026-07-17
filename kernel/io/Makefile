@@ -34,6 +34,7 @@ BUFFER_CACHE_OBJECT := $(BUILD_DIR)/buffer_cache.o
 
 SUPERBLOCK_SOURCE := filesystem/superblock.c
 SUPERBLOCK_HEADERS := filesystem/superblock_internal.h \
+	filesystem/bitmap_internal.h \
 	filesystem/fs_format.h \
 	buffer_cache/buffer_cache_internal.h \
 	$(ROOT_DIR)/kernel/kernel_build_helper.h \
@@ -42,11 +43,22 @@ SUPERBLOCK_HEADERS := filesystem/superblock_internal.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 SUPERBLOCK_OBJECT := $(BUILD_DIR)/superblock.o
 
-.PHONY: all storage block-device buffer-cache superblock clean
+BITMAP_SOURCE := filesystem/bitmap.c
+BITMAP_HEADERS := filesystem/bitmap_internal.h \
+	filesystem/superblock_internal.h \
+	filesystem/fs_format.h \
+	buffer_cache/buffer_cache_internal.h \
+	$(ROOT_DIR)/kernel/kernel_build_helper.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
+	$(ROOT_DIR)/kernel/include/api/io/storage.h \
+	$(ROOT_DIR)/kernel/include/base/error.h
+BITMAP_OBJECT := $(BUILD_DIR)/bitmap.o
+
+.PHONY: all storage block-device buffer-cache superblock bitmap clean
 
 all: storage
 
-storage: block-device buffer-cache superblock
+storage: block-device buffer-cache superblock bitmap
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
@@ -54,6 +66,8 @@ block-device: $(BLOCK_OBJECT)
 buffer-cache: $(BUFFER_CACHE_OBJECT)
 
 superblock: $(SUPERBLOCK_OBJECT)
+
+bitmap: $(BITMAP_OBJECT)
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -67,5 +81,9 @@ $(BUFFER_CACHE_OBJECT): $(BUFFER_CACHE_SOURCE) $(BUFFER_CACHE_HEADERS) | $(BUILD
 $(SUPERBLOCK_OBJECT): $(SUPERBLOCK_SOURCE) $(SUPERBLOCK_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
+$(BITMAP_OBJECT): $(BITMAP_SOURCE) $(BITMAP_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
 clean:
-	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT)
+	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT) \
+		$(BITMAP_OBJECT)
