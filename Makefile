@@ -87,6 +87,17 @@ test-qemu-block-device:
 
 # ---- 全部可用测试 ----
 
+.PHONY: test test-fs
+
+test: test-fs
+
+test-fs:
+	$(MAKE) -C tests/integration test
+
+.PHONY: qemu-test
+qemu-test:
+	@$(MAKE) --no-print-directory -s -C tests/integration qemu-test
+
 .PHONY: test-all
 test-all: check-contracts test-io test-mkfs
 	@echo "=== All available tests passed ==="
@@ -99,12 +110,14 @@ clean:
 	$(MAKE) -C kernel/io clean
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
+	$(MAKE) -C tests/integration clean
 	$(MAKE) -C mkfs clean
 	rm -rf build/
 
 clean-test:
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
+	$(MAKE) -C tests/integration clean
 	rm -rf build/
 
 # ---- mkfs 与文件系统镜像（转发到 mkfs/） ----
