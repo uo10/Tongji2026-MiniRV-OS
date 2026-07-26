@@ -5,6 +5,7 @@
 #include "../io/buffer_cache/buffer_cache_internal.h"
 #include "../io/console/console_internal.h"
 #include "../io/filesystem/bitmap_internal.h"
+#include "../io/filesystem/directory_internal.h"
 #include "../io/filesystem/inode_internal.h"
 #include "../io/filesystem/superblock_internal.h"
 #include "../io/uart/uart_internal.h"
@@ -314,6 +315,121 @@ static void test_inode_data(void)
     test_pass("inode_truncate");
 }
 
+static void test_directory_entries(void)
+{
+    struct minirv_inode *root;
+    struct minirv_inode *child;
+    struct minirv_inode *file;
+    struct minirv_inode *found;
+    struct minirv_inode *removed;
+    u32 child_number;
+    u32 file_number;
+    i32 empty;
+
+    test_puts("[TEST] directory entries\n");
+    if (
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK ||
+        inode_allocate(MINIRV_INODE_DIRECTORY, &child) != MINIRV_OK ||
+        inode_allocate(MINIRV_INODE_FILE, &file) != MINIRV_OK)
+    {
+        test_fail("directory_allocate");
+    }
+
+    if (
+        directory_initialize(child, root) != MINIRV_OK ||
+        directory_insert(root, "child", 5U, child) != MINIRV_OK ||
+        directory_lookup(root, "child", 5U, &found) != MINIRV_OK ||
+        found->number != child->number)
+    {
+        test_fail("directory_lookup");
+    }
+    child_number = child->number;
+    file_number = file->number;
+    (void)inode_put(found);
+    test_pass("directory_lookup");
+
+    /*
+     * 丢弃全部引用和缓存后重新加载，确认目录项和目标 inode 已经写入磁盘。
+     */
+    (void)inode_put(file);
+    (void)inode_put(child);
+    (void)inode_put(root);
+    if (
+        buffer_cache_flush() != MINIRV_OK ||
+        buffer_cache_system_init() != MINIRV_OK ||
+        filesystem_init_early() != MINIRV_OK ||
+        filesystem_init_late() != MINIRV_OK ||
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK ||
+        directory_lookup(root, "child", 5U, &child) != MINIRV_OK ||
+        child->number != child_number ||
+        inode_get(file_number, &file) != MINIRV_OK)
+    {
+        test_fail("directory_persistence");
+    }
+    test_pass("directory_persistence");
+
+    if (
+        directory_is_empty(child, &empty) != MINIRV_OK ||
+        empty == 0 ||
+        directory_insert(child, "file", 4U, file) != MINIRV_OK ||
+        directory_is_empty(child, &empty) != MINIRV_OK ||
+        empty != 0)
+    {
+        test_fail("directory_empty");
+    }
+
+    if (
+        directory_remove(child, "file", 4U, &removed) != MINIRV_OK ||
+        removed->number != file->number)
+    {
+        test_fail("directory_remove");
+    }
+    (void)inode_put(removed);
+    if (
+        directory_is_empty(child, &empty) != MINIRV_OK ||
+        empty == 0 ||
+        directory_remove(root, "child", 5U, &removed) != MINIRV_OK ||
+        removed->number != child->number)
+    {
+        test_fail("directory_remove");
+    }
+    (void)inode_put(removed);
+    if (directory_lookup(root, "child", 5U, &found) != MINIRV_ENOENT)
+    {
+        test_fail("directory_remove");
+    }
+    test_pass("directory_remove");
+
+    if (inode_lock(file) != MINIRV_OK)
+    {
+        test_fail("directory_cleanup");
+    }
+    if (inode_free(file) != MINIRV_OK)
+    {
+        test_fail("directory_cleanup");
+    }
+    inode_unlock(file);
+    (void)inode_put(file);
+
+    if (inode_lock(child) != MINIRV_OK)
+    {
+        test_fail("directory_cleanup");
+    }
+    if (inode_free(child) != MINIRV_OK)
+    {
+        test_fail("directory_cleanup");
+    }
+    inode_unlock(child);
+    (void)inode_put(child);
+    (void)inode_put(root);
+
+    if (buffer_cache_flush() != MINIRV_OK)
+    {
+        test_fail("directory_cleanup");
+    }
+    test_pass("directory_entries");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -386,6 +502,7 @@ void run_standard_tests(void)
     test_block_cache();
     test_bitmap_allocation();
     test_inode_data();
+    test_directory_entries();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();

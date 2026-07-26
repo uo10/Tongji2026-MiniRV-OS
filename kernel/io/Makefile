@@ -65,11 +65,20 @@ INODE_HEADERS := filesystem/inode_internal.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 INODE_OBJECT := $(BUILD_DIR)/inode.o
 
-.PHONY: all storage block-device buffer-cache superblock bitmap inode clean
+DIRECTORY_SOURCE := filesystem/directory.c
+DIRECTORY_HEADERS := filesystem/directory_internal.h \
+	filesystem/inode_internal.h \
+	filesystem/superblock_internal.h \
+	filesystem/fs_format.h \
+	$(ROOT_DIR)/kernel/kernel_build_helper.h \
+	$(ROOT_DIR)/kernel/include/base/error.h
+DIRECTORY_OBJECT := $(BUILD_DIR)/directory.o
+
+.PHONY: all storage block-device buffer-cache superblock bitmap inode directory clean
 
 all: storage
 
-storage: block-device buffer-cache superblock bitmap inode
+storage: block-device buffer-cache superblock bitmap inode directory
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
@@ -81,6 +90,8 @@ superblock: $(SUPERBLOCK_OBJECT)
 bitmap: $(BITMAP_OBJECT)
 
 inode: $(INODE_OBJECT)
+
+directory: $(DIRECTORY_OBJECT)
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -100,6 +111,9 @@ $(BITMAP_OBJECT): $(BITMAP_SOURCE) $(BITMAP_HEADERS) | $(BUILD_DIR)
 $(INODE_OBJECT): $(INODE_SOURCE) $(INODE_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
+$(DIRECTORY_OBJECT): $(DIRECTORY_SOURCE) $(DIRECTORY_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
 clean:
 	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT) \
-		$(BITMAP_OBJECT) $(INODE_OBJECT)
+		$(BITMAP_OBJECT) $(INODE_OBJECT) $(DIRECTORY_OBJECT)

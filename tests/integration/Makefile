@@ -35,7 +35,8 @@ COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/buffer_cache.o \
 	$(BUILD_DIR)/superblock.o \
 	$(BUILD_DIR)/bitmap.o \
-	$(BUILD_DIR)/inode.o
+	$(BUILD_DIR)/inode.o \
+	$(BUILD_DIR)/directory.o
 
 .PHONY: test qemu-test test-stage1 test-init test-cache test-bitmap \
 	test-persistence test-errors test-exhaustion images clean
@@ -135,6 +136,10 @@ $(BUILD_DIR)/bitmap.o: $(ROOT_DIR)/kernel/io/filesystem/bitmap.c \
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/inode.o: $(ROOT_DIR)/kernel/io/filesystem/inode.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/directory.o: $(ROOT_DIR)/kernel/io/filesystem/directory.c \
 		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 

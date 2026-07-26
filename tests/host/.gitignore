@@ -6,6 +6,7 @@ test-mkfs
 test-buffer-cache
 test-bitmap
 test-inode
+test-directory
 
 # 编译中间文件
 *.o
