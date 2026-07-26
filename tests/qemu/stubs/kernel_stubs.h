@@ -12,10 +12,9 @@
  */
 
 #include "../../../kernel/include/base/types.h"
+#include "../../../kernel/include/api/core/sync.h"
 
 /* ---- 类型定义（过渡性，A 完成后移除） ---- */
-struct spinlock  { int __stub; };
-struct sleeplock { int __stub; };
 struct address_space { int __stub; };
 
 /* ---- spinlock (单 hart 空操作) ---- */
@@ -23,6 +22,9 @@ void spinlock_init(struct spinlock *lock, const char *name);
 void spinlock_acquire(struct spinlock *lock);
 void spinlock_release(struct spinlock *lock);
 int  spinlock_holding(struct spinlock *lock);
+void sleeplock_init(struct sleeplock *lock, const char *name);
+void sleeplock_acquire(struct sleeplock *lock);
+void sleeplock_release(struct sleeplock *lock);
 
 /* ---- process stubs ---- */
 void process_sleep(void *channel, struct spinlock *lock);

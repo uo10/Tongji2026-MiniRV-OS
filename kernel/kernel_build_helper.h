@@ -12,12 +12,6 @@
  * 仅通过顶层 Makefile 的 -include 在 kernel 编译检查中使用。
  */
 
-/* 自旋锁：A 的 kernel/core/sync/ 尚未实现，提供最小定义用于编译 */
-struct spinlock {
-    int __transitional_locked;
-    const char *__transitional_name;
-};
-
 /* 地址空间：A 的 kernel/core/vm/ 尚未实现，提供最小定义用于编译 */
 struct address_space {
     int __transitional_dummy;
