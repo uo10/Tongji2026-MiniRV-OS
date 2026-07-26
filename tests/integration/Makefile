@@ -24,6 +24,9 @@ COMMON_ASFLAGS := -I$(ROOT_DIR) \
 	-ffreestanding \
 	-nostdlib
 
+COMMON_HEADERS := $(ROOT_DIR)/tests/qemu/stubs/kernel_stubs.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h
+
 COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/kernel_stubs.o \
 	$(BUILD_DIR)/uart.o \
@@ -31,7 +34,8 @@ COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/virtio_blk.o \
 	$(BUILD_DIR)/buffer_cache.o \
 	$(BUILD_DIR)/superblock.o \
-	$(BUILD_DIR)/bitmap.o
+	$(BUILD_DIR)/bitmap.o \
+	$(BUILD_DIR)/inode.o
 
 .PHONY: test qemu-test test-stage1 test-init test-cache test-bitmap \
 	test-persistence test-errors test-exhaustion images clean
@@ -94,34 +98,44 @@ $(BUILD_DIR)/start.o: start.S | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_ASFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/kernel_stubs.o: $(ROOT_DIR)/tests/qemu/stubs/kernel_stubs.c \
-		$(ROOT_DIR)/tests/qemu/stubs/kernel_stubs.h | $(BUILD_DIR)
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/stage1-standard.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c | $(BUILD_DIR)
+$(BUILD_DIR)/stage1-standard.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/stage1-persistence.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c | $(BUILD_DIR)
+$(BUILD_DIR)/stage1-persistence.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -DMINIRV_STAGE1_PERSISTENCE_TEST -c -o $@ $<
 
-$(BUILD_DIR)/stage1-exhaustion.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c | $(BUILD_DIR)
+$(BUILD_DIR)/stage1-exhaustion.o: $(ROOT_DIR)/kernel/test/stage1_integration_test.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -DMINIRV_STAGE1_EXHAUSTION_TEST -c -o $@ $<
 
-$(BUILD_DIR)/uart.o: $(ROOT_DIR)/kernel/io/uart/uart.c | $(BUILD_DIR)
+$(BUILD_DIR)/uart.o: $(ROOT_DIR)/kernel/io/uart/uart.c $(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/console.o: $(ROOT_DIR)/kernel/io/console/console.c | $(BUILD_DIR)
+$(BUILD_DIR)/console.o: $(ROOT_DIR)/kernel/io/console/console.c $(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/virtio_blk.o: $(ROOT_DIR)/kernel/io/block/virtio_blk.c | $(BUILD_DIR)
+$(BUILD_DIR)/virtio_blk.o: $(ROOT_DIR)/kernel/io/block/virtio_blk.c $(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/buffer_cache.o: $(ROOT_DIR)/kernel/io/buffer_cache/buffer_cache.c | $(BUILD_DIR)
+$(BUILD_DIR)/buffer_cache.o: $(ROOT_DIR)/kernel/io/buffer_cache/buffer_cache.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/superblock.o: $(ROOT_DIR)/kernel/io/filesystem/superblock.c | $(BUILD_DIR)
+$(BUILD_DIR)/superblock.o: $(ROOT_DIR)/kernel/io/filesystem/superblock.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/bitmap.o: $(ROOT_DIR)/kernel/io/filesystem/bitmap.c | $(BUILD_DIR)
+$(BUILD_DIR)/bitmap.o: $(ROOT_DIR)/kernel/io/filesystem/bitmap.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/inode.o: $(ROOT_DIR)/kernel/io/filesystem/inode.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
 clean:

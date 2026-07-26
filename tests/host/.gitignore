@@ -3,6 +3,9 @@ test-console
 test-uart
 test-usercopy
 test-mkfs
+test-buffer-cache
+test-bitmap
+test-inode
 
 # 编译中间文件
 *.o

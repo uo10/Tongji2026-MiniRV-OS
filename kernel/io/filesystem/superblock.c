@@ -44,9 +44,18 @@ static void superblock_copy_memory(
 static i32 validate_superblock(
     const struct minirv_superblock *superblock)
 {
+    u64 inode_capacity;
+
     if (
         superblock->magic !=
         MINIRV_FS_MAGIC)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->format_version !=
+        MINIRV_FS_FORMAT_VERSION)
     {
         return MINIRV_EINVAL;
     }
@@ -70,18 +79,30 @@ static i32 validate_superblock(
         return MINIRV_EINVAL;
     }
 
+    inode_capacity =
+        (u64)superblock->inode_blocks *
+        ((u64)MINIRV_FS_BLOCK_SIZE /
+         (u64)sizeof(struct minirv_disk_inode));
+
+    if (
+        superblock->inode_blocks == 0U ||
+        inode_capacity < (u64)superblock->inode_count)
+    {
+        return MINIRV_EINVAL;
+    }
+
     if (
         superblock->bitmap_start !=
-        superblock->inode_start +
-            superblock->inode_blocks)
+        (u64)superblock->inode_start +
+            (u64)superblock->inode_blocks)
     {
         return MINIRV_EINVAL;
     }
 
     if (
         superblock->data_start !=
-        superblock->bitmap_start +
-            superblock->bitmap_blocks)
+        (u64)superblock->bitmap_start +
+            (u64)superblock->bitmap_blocks)
     {
         return MINIRV_EINVAL;
     }

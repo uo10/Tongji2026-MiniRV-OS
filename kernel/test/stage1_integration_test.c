@@ -5,6 +5,7 @@
 #include "../io/buffer_cache/buffer_cache_internal.h"
 #include "../io/console/console_internal.h"
 #include "../io/filesystem/bitmap_internal.h"
+#include "../io/filesystem/inode_internal.h"
 #include "../io/filesystem/superblock_internal.h"
 #include "../io/uart/uart_internal.h"
 
@@ -14,6 +15,26 @@ static void test_puts(const char *text)
     {
         uart_put_char((i32)*text);
         text++;
+    }
+}
+
+static void test_put_u64(u64 value)
+{
+    char digits[21];
+    usize count;
+
+    count = 0U;
+    do
+    {
+        digits[count] = (char)('0' + value % 10U);
+        value /= 10U;
+        count++;
+    } while (value != 0U);
+
+    while (count != 0U)
+    {
+        count--;
+        uart_put_char((i32)digits[count]);
     }
 }
 
@@ -223,6 +244,76 @@ static void test_bitmap_allocation(void)
     }
 }
 
+static void test_inode_data(void)
+{
+    static u8 source[
+        MINIRV_FS_DIRECT_BLOCKS * MINIRV_FS_BLOCK_SIZE + 17U];
+    static u8 destination[sizeof(source)];
+    struct minirv_inode *inode;
+    isize io_result;
+    usize index;
+
+    test_puts("[TEST] inode direct and indirect data\n");
+    if (filesystem_init_late() != MINIRV_OK)
+    {
+        test_fail("inode_init");
+    }
+    test_pass("inode_init");
+
+    if (
+        inode_allocate(MINIRV_INODE_FILE, &inode) != MINIRV_OK ||
+        inode_lock(inode) != MINIRV_OK)
+    {
+        test_fail("inode_allocate");
+    }
+
+    for (index = 0U; index < sizeof(source); index++)
+    {
+        source[index] = (u8)(index * 13U + 7U);
+        destination[index] = 0U;
+    }
+
+    io_result = inode_write(inode, source, sizeof(source), 0U);
+    if (io_result != (isize)sizeof(source))
+    {
+        test_puts("[TEST] inode_write_result=");
+        test_put_u64((u64)io_result);
+        test_puts("\n");
+        test_fail("inode_write");
+    }
+    test_pass("inode_write");
+
+    if (
+        inode_read(inode, destination, sizeof(destination), 0U) !=
+        (isize)sizeof(destination))
+    {
+        test_fail("inode_read");
+    }
+    test_pass("inode_read");
+
+    for (index = 0U; index < sizeof(source); index++)
+    {
+        if (source[index] != destination[index])
+        {
+            test_fail("inode_compare");
+        }
+    }
+    test_pass("inode_io");
+
+    if (inode_free(inode) != MINIRV_OK)
+    {
+        test_fail("inode_truncate");
+    }
+    inode_unlock(inode);
+    if (
+        inode_put(inode) != MINIRV_OK ||
+        buffer_cache_flush() != MINIRV_OK)
+    {
+        test_fail("inode_truncate");
+    }
+    test_pass("inode_truncate");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -294,6 +385,7 @@ void run_standard_tests(void)
     superblock = initialize_storage();
     test_block_cache();
     test_bitmap_allocation();
+    test_inode_data();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();
