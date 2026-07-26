@@ -12,6 +12,22 @@
 - A 的第一个分支：`feat/a-boot`
 - B 的第一个分支：`feat/b-uart`
 
+## 第二周文件系统阶段
+
+- `chore/shared-interface-week2-filesystem-scope`
+- `chore/shared-interface-sync-lock-storage`
+- `feat/b-filesystem-inode`
+- `feat/b-filesystem-directory`
+- `feat/b-filesystem-path`
+- `chore/shared-interface-file-syscall-abi`
+- `feat/b-process-io`
+- `feat/b-file-syscalls`
+- `feat/b-user-runtime`
+- `feat/b-user-image`
+- `feat/b-user-shell`
+
+本阶段不实现文件系统日志或崩溃恢复，不创建前端。
+
 ## A 后续建议分支
 
 - `feat/a-boot`
@@ -45,11 +61,7 @@
 - Trap 与系统调用核心
 - 进程与调度
 - 内核日志
-- UART 与控制台
-- 块设备与缓冲区
-- 文件系统与日志
+- 文件系统 inode、目录、路径解析与日志
 - 进程 I/O 上下文
 - 文件类系统调用
 - 用户态运行时、Shell 与命令
-- 文件系统镜像制作工具
-
