@@ -20,6 +20,7 @@ SECTIONS
   .text : ALIGN(16)
   {
     KEEP(*(.text.boot))
+    KEEP(*(.text.memory.public))
     *(.text .text.*)
   } > ram :text
 

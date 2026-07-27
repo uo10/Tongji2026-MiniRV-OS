@@ -48,7 +48,8 @@
 3. hart 0 清零 BSS，其他 hart 等待清零屏障。
 4. 启动代码配置委托、PMP、计数器权限、`satp`、`mstatus` 与 `mepc`。
 5. `mret` 进入 S Mode，关闭 S Mode 中断并安装早期 Trap 停机入口。
-6. 所有 hart 调用 `kernel_main`；当前主流程记录启动状态后等待后续模块接管。
+6. 所有 hart 调用 `kernel_main`；hart 0 初始化物理页分配器后发布内存就绪状态。
+7. 其他 hart 等待内存初始化完成，随后记录启动状态并等待后续模块接管。
 
 ## 构建与测试
 
@@ -57,6 +58,8 @@
 ```powershell
 make -C boot
 make -C boot test
+make -C boot test-boot
+make -C boot test-memory
 ```
 
 例如：
@@ -67,7 +70,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。测试还会构建一个故意失败的镜像，确认反向测试可以捕获启动错误。
+`test` 会运行当前全部 A 模块测试；`test-boot` 和 `test-memory` 可以单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。测试还会构建一个故意失败的镜像，确认反向测试可以捕获启动错误。
 
 ## 验收标准
 
