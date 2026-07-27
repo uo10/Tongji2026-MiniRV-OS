@@ -1,7 +1,7 @@
 # boot
 
 - 模块负责人：A
-- 当前状态：未实现
+- 当前状态：启动与 M/S 特权级切换基础已实现
 - 后续建议分支：`feat/a-boot`
 
 ## 模块职责
@@ -18,10 +18,19 @@
 - 不实现进程 I/O 上下文和文件描述符表。
 - 不绕过公共接口直接访问 B 的私有模块。
 
+## 实现文件
+
+- `entry.S`：内核入口、启动栈、BSS 清零、多 hart 屏障和 M Mode 初始化。
+- `linker.ld`：QEMU virt 上从 `0x80000000` 加载的 RV64 ELF 布局。
+- `kernel_main.c`：进入 S Mode 后的最小内核落点和 hart 在线状态。
+- `include/boot_config.h`：A 私有的启动地址、栈大小和 hart 数量配置。
+- `Makefile`：本模块独立构建和测试入口。
+
 ## 对外提供哪些接口
 
-- 本阶段不提供可链接实现。
-- 后续启动代码负责组织公共初始化顺序，并调用公共接口完成系统启动。
+- `_start` 是内核 ELF 入口，不是 C 公共 API。
+- `kernel_main(hart_id, device_tree_address)` 是启动汇编到后续内核主流程的 A 私有交接点。
+- 本模块不新增或修改 `kernel/include/api` 下的公共接口。
 
 ## 依赖 B 的哪些接口
 
@@ -32,9 +41,38 @@
 - `filesystem_init_early`
 - `file_syscalls_register`
 
+## 当前启动流程
+
+1. QEMU virt 以 `-bios none` 从 `0x80000000` 进入 `_start`。
+2. 每个受支持的 hart 获得独立的 4 KiB 启动栈。
+3. hart 0 清零 BSS，其他 hart 等待清零屏障。
+4. 启动代码配置委托、PMP、计数器权限、`satp`、`mstatus` 与 `mepc`。
+5. `mret` 进入 S Mode，关闭 S Mode 中断并安装早期 Trap 停机入口。
+6. 所有 hart 调用 `kernel_main`；当前主流程记录启动状态后等待后续模块接管。
+
+## 构建与测试
+
+需要 GNU Make、`riscv-none-elf-gcc` 工具链和 `qemu-system-riscv64`。工具不在 `PATH` 时，可以通过 `TOOLCHAIN_PREFIX` 与 `QEMU` 覆盖完整路径。
+
+```powershell
+make -C boot
+make -C boot test
+```
+
+例如：
+
+```powershell
+make -C boot test `
+  TOOLCHAIN_PREFIX=D:/tools/riscv/bin/riscv-none-elf- `
+  QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
+```
+
+测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。测试还会构建一个故意失败的镜像，确认反向测试可以捕获启动错误。
+
 ## 验收标准
 
-- 本阶段仅包含职责说明，不包含 `.c` 或 `.S` 实现。
-- 后续实现必须保持初始化顺序与 `docs/INTEGRATION.md` 一致。
-- 不直接包含 `kernel/io` 私有头文件。
-
+- RV64 freestanding ELF 能独立链接，入口为 `0x80000000`，不存在未解析符号。
+- QEMU 4-hart 正向启动测试退出码为 0。
+- 故障注入镜像必须被反向测试判定为失败。
+- 实现不依赖宿主 libc，不直接包含 `kernel/io` 私有头文件。
+- 后续扩展 `kernel_main` 时必须保持 `docs/INTEGRATION.md` 的公共初始化顺序。
