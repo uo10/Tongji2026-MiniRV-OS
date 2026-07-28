@@ -56,7 +56,31 @@ _start:
 
     li t0, 7
     csrw mcounteren, t0
-    csrw mscratch, zero
+
+    la t0, boot_timer_scratch
+    li t1, MINIRV_BOOT_TIMER_SCRATCH_SIZE
+    mul t1, t1, a0
+    add t0, t0, t1
+
+    li t1, MINIRV_QEMU_CLINT_MTIMECMP
+    slli t2, a0, 3
+    add t1, t1, t2
+    sd t1, 24(t0)
+
+    li t2, MINIRV_QEMU_CLINT_MTIME
+    sd t2, 32(t0)
+    li t3, MINIRV_BOOT_TIMER_INTERVAL
+    sd t3, 40(t0)
+
+    ld t4, 0(t2)
+    add t4, t4, t3
+    sd t4, 0(t1)
+
+    csrw mscratch, t0
+    la t0, boot_machine_timer_vector
+    csrw mtvec, t0
+    li t0, (1 << 7)
+    csrs mie, t0
 
     li t0, (3 << 11)
     csrc mstatus, t0
@@ -86,6 +110,29 @@ _start:
     csrci sstatus, 2
     j .Lpark_supervisor
 
+    .align 2
+boot_machine_timer_vector:
+    csrrw a0, mscratch, a0
+    sd a1, 0(a0)
+    sd a2, 8(a0)
+    sd a3, 16(a0)
+
+    ld a1, 24(a0)
+    ld a2, 32(a0)
+    ld a3, 40(a0)
+    ld a2, 0(a2)
+    add a2, a2, a3
+    sd a2, 0(a1)
+
+    li a1, 2
+    csrs mip, a1
+
+    ld a3, 16(a0)
+    ld a2, 8(a0)
+    ld a1, 0(a0)
+    csrrw a0, mscratch, a0
+    mret
+
 .Lpark_machine:
     wfi
     j .Lpark_machine
@@ -105,3 +152,8 @@ boot_bss_ready:
 __boot_stack_bottom:
     .space MINIRV_BOOT_STACK_SIZE * MINIRV_BOOT_MAX_HARTS
 __boot_stack_top:
+
+    .section .bss.boot_timer, "aw", @nobits
+    .align 3
+boot_timer_scratch:
+    .space MINIRV_BOOT_TIMER_SCRATCH_SIZE * MINIRV_BOOT_MAX_HARTS

@@ -1,5 +1,6 @@
 #include "include/boot_config.h"
 #include "../kernel/core/arch/riscv/csr.h"
+#include "../kernel/core/interrupt/interrupt_internal.h"
 #include "../kernel/core/sync/sync_internal.h"
 #include "../kernel/core/vm/vm_internal.h"
 #include "../kernel/include/api/core/memory.h"
@@ -18,6 +19,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     boot_primary_device_tree = device_tree_address;
     memory_system_init();
     vm_system_init();
+    interrupt_system_init();
     riscv_memory_fence();
     boot_address_space_ready = 1;
   } else {
@@ -28,6 +30,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   }
 
   vm_cpu_init();
+  interrupt_cpu_init();
 
   if (hart_id < MINIRV_BOOT_MAX_HARTS) {
     boot_hart_online[hart_id] = 1;

@@ -19,6 +19,10 @@ SYNC_SMOKE_ELF := $(BUILD_DIR)/sync-smoke.elf
 SYNC_NEGATIVE_ELF := $(BUILD_DIR)/sync-negative.elf
 SYNC_DOUBLE_ACQUIRE_ELF := $(BUILD_DIR)/sync-double-acquire.elf
 SYNC_WRONG_RELEASE_ELF := $(BUILD_DIR)/sync-wrong-release.elf
+INTERRUPT_SMOKE_ELF := $(BUILD_DIR)/interrupt-smoke.elf
+INTERRUPT_NEGATIVE_ELF := $(BUILD_DIR)/interrupt-negative.elf
+INTERRUPT_INVALID_SOURCE_ELF := \
+	$(BUILD_DIR)/interrupt-invalid-source.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -31,11 +35,12 @@ ASFLAGS := $(COMMON_FLAGS)
 LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
-.PHONY: all test test-boot test-memory test-vm test-sync
+.PHONY: all test test-boot test-memory test-vm test-sync \
+	test-interrupt
 
 all: $(PRODUCTION_ELF)
 
-test: test-boot test-memory test-vm test-sync
+test: test-boot test-memory test-vm test-sync test-interrupt
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -80,6 +85,17 @@ test-sync: $(PRODUCTION_ELF) $(SYNC_SMOKE_ELF) \
 		-DoubleAcquireElf "$(SYNC_DOUBLE_ACQUIRE_ELF)" \
 		-WrongReleaseElf "$(SYNC_WRONG_RELEASE_ELF)"
 
+test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
+		$(INTERRUPT_NEGATIVE_ELF) $(INTERRUPT_INVALID_SOURCE_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/interrupt/tests/run_interrupt_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(INTERRUPT_SMOKE_ELF)" \
+		-NegativeElf "$(INTERRUPT_NEGATIVE_ELF)" \
+		-InvalidSourceElf "$(INTERRUPT_INVALID_SOURCE_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -89,6 +105,7 @@ $(BUILD_DIR)/entry.o: entry.S include/boot_config.h | $(BUILD_DIR)
 
 $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h | $(BUILD_DIR)
@@ -113,6 +130,12 @@ $(BUILD_DIR)/spinlock.o: ../kernel/core/sync/spinlock.c \
 		include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/interrupt.o: ../kernel/core/interrupt/interrupt.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
@@ -184,13 +207,45 @@ $(BUILD_DIR)/sync_wrong_release.o: \
 	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 \
 		-DMINIRV_SYNC_TEST_WRONG_RELEASE -c $< -o $@
 
+$(BUILD_DIR)/interrupt_test_vector.o: \
+		../kernel/core/interrupt/tests/interrupt_test_vector.S | \
+		$(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/interrupt_smoke.o: \
+		../kernel/core/interrupt/tests/interrupt_smoke.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/interrupt/tests/interrupt_test_vector.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/interrupt_negative.o: \
+		../kernel/core/interrupt/tests/interrupt_smoke.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/interrupt/tests/interrupt_test_vector.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
+		-DMINIRV_INTERRUPT_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/interrupt_invalid_source.o: \
+		../kernel/core/interrupt/tests/interrupt_smoke.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/interrupt/tests/interrupt_test_vector.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
+		-DMINIRV_INTERRUPT_TEST_INVALID_SOURCE -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o linker.ld
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o -o $@
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -262,3 +317,33 @@ $(SYNC_WRONG_RELEASE_ELF): $(BUILD_DIR)/entry.o \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/sync_wrong_release.o -o $@
+
+$(INTERRUPT_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_smoke.o -o $@
+
+$(INTERRUPT_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_negative.o -o $@
+
+$(INTERRUPT_INVALID_SOURCE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_invalid_source.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_invalid_source.o -o $@

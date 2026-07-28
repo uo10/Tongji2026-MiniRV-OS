@@ -1,7 +1,7 @@
 # kernel/core/interrupt
 
 - 模块负责人：A
-- 当前状态：未实现
+- 当前状态：机器时钟桥接、Supervisor tick 与 PLIC 基础已实现
 - 后续建议分支：`feat/a-interrupt`
 
 ## 模块职责
@@ -15,11 +15,30 @@
 - 不实现 UART 中断处理的设备内部逻辑。
 - 不实现磁盘中断处理的块设备内部逻辑。
 - 不实现控制台输入解析。
+- 不实现完整内核/用户 Trap 入口或系统调用分发。
 
-## 对外提供哪些接口
+## 实现方式
 
-- 本阶段不暴露单独公共头文件。
-- 后续由 Trap 和设备公共初始化流程接入。
+- M Mode 为每个 hart 配置独立 `mtimecmp` 和 `mscratch`。
+- 机器时钟向量重新装载比较值，并通过 SSIP 转发给 S Mode。
+- S Mode 清除 SSIP 后更新每 hart tick 计数。
+- PLIC 使用 QEMU virt 的 Supervisor context：`2 * hart_id + 1`。
+- PLIC 初始化全部有效中断源优先级，并按 hart 管理 enable、threshold、claim 和 complete。
+- 重复初始化、非法 PLIC source 和错误初始化顺序进入 fail-stop。
+- 生产启动只建立中断硬件状态；Trap 模块完成前不打开全局 S 中断。
+
+## A 私有接口
+
+- `interrupt_system_init`
+- `interrupt_cpu_init`
+- `interrupt_enable_timer` / `interrupt_disable_timer`
+- `interrupt_enable_external` / `interrupt_disable_external`
+- `interrupt_enable_source` / `interrupt_disable_source`
+- `interrupt_claim` / `interrupt_complete`
+- `interrupt_handle_timer`
+- `interrupt_timer_ticks`
+
+本阶段不增加公共头文件。后续由 Trap 分发和经过评审的设备中断注册机制接入。
 
 ## 依赖 B 的哪些接口
 
@@ -28,7 +47,17 @@
 
 ## 验收标准
 
-- 本阶段仅包含 README。
-- 后续实现不得把设备驱动逻辑放入 A 的中断模块。
-- 中断初始化顺序必须写入集成文档后再变更。
+- 4 hart 必须分别收到并处理至少三个真实周期中断。
+- 每个 hart 的 PLIC enable context 必须可以独立启停中断源。
+- 无待处理中断时 PLIC claim 必须返回 `0`。
+- 非法 PLIC source 必须进入 fail-stop。
+- 故障注入镜像必须被反向测试识别。
+- 生产 ELF 必须包含中断基础符号且不存在未解析符号。
+- boot、memory、VM、sync 和公共头文件检查不得回归。
+- 不得包含 UART 或 VirtIO 设备内部处理逻辑。
 
+运行：
+
+```powershell
+make -C boot test-interrupt
+```

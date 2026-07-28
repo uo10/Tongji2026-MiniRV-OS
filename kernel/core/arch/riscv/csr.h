@@ -4,6 +4,11 @@
 #include "../../../include/base/types.h"
 
 #define RISCV_SSTATUS_SIE (1ULL << 1)
+#define RISCV_SIE_SSIE (1ULL << 1)
+#define RISCV_SIE_SEIE (1ULL << 9)
+#define RISCV_SIP_SSIP (1ULL << 1)
+#define RISCV_SCAUSE_INTERRUPT (1ULL << 63)
+#define RISCV_SCAUSE_SUPERVISOR_SOFTWARE 1ULL
 
 static inline u64 riscv_read_sstatus(void)
 {
@@ -46,6 +51,40 @@ static inline u64 riscv_read_sie(void)
   u64 value;
   __asm__ volatile("csrr %0, sie" : "=r"(value));
   return value;
+}
+
+static inline void riscv_set_sie(u64 mask)
+{
+  __asm__ volatile("csrs sie, %0" : : "r"(mask) : "memory");
+}
+
+static inline void riscv_clear_sie(u64 mask)
+{
+  __asm__ volatile("csrc sie, %0" : : "r"(mask) : "memory");
+}
+
+static inline u64 riscv_read_sip(void)
+{
+  u64 value;
+  __asm__ volatile("csrr %0, sip" : "=r"(value));
+  return value;
+}
+
+static inline void riscv_clear_sip(u64 mask)
+{
+  __asm__ volatile("csrc sip, %0" : : "r"(mask) : "memory");
+}
+
+static inline u64 riscv_read_scause(void)
+{
+  u64 value;
+  __asm__ volatile("csrr %0, scause" : "=r"(value));
+  return value;
+}
+
+static inline void riscv_write_stvec(vaddr_t address)
+{
+  __asm__ volatile("csrw stvec, %0" : : "r"(address) : "memory");
 }
 
 static inline u64 riscv_read_satp(void)

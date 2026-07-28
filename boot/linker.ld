@@ -24,6 +24,7 @@ SECTIONS
     KEEP(*(.text.memory.public))
     KEEP(*(.text.vm.public))
     KEEP(*(.text.sync.public))
+    KEEP(*(.text.interrupt.public))
     *(.text .text.*)
     __text_end = .;
   } > ram :text
