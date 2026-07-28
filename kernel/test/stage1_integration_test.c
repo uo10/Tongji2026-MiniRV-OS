@@ -7,6 +7,7 @@
 #include "../io/filesystem/bitmap_internal.h"
 #include "../io/filesystem/directory_internal.h"
 #include "../io/filesystem/inode_internal.h"
+#include "../io/filesystem/path_internal.h"
 #include "../io/filesystem/superblock_internal.h"
 #include "../io/uart/uart_internal.h"
 
@@ -430,6 +431,163 @@ static void test_directory_entries(void)
     test_pass("directory_entries");
 }
 
+static void test_path_resolution(void)
+{
+    struct minirv_inode *root;
+    struct minirv_inode *alpha;
+    struct minirv_inode *beta;
+    struct minirv_inode *file;
+    struct minirv_inode *found;
+    struct minirv_inode *parent;
+    struct minirv_inode *removed;
+    char name[MINIRV_FS_NAME_MAX];
+    usize name_length;
+    i32 trailing_slash;
+    u32 file_number;
+
+    test_puts("[TEST] path resolution\n");
+    if (
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK ||
+        inode_allocate(MINIRV_INODE_DIRECTORY, &alpha) != MINIRV_OK ||
+        inode_allocate(MINIRV_INODE_DIRECTORY, &beta) != MINIRV_OK ||
+        inode_allocate(MINIRV_INODE_FILE, &file) != MINIRV_OK ||
+        directory_initialize(alpha, root) != MINIRV_OK ||
+        directory_initialize(beta, alpha) != MINIRV_OK ||
+        directory_insert(root, "alpha", 5U, alpha) != MINIRV_OK ||
+        directory_insert(alpha, "beta", 4U, beta) != MINIRV_OK ||
+        directory_insert(beta, "file", 4U, file) != MINIRV_OK)
+    {
+        test_fail("path_setup");
+    }
+    file_number = file->number;
+
+    if (
+        path_resolve(
+            0,
+            "/alpha//./beta/file",
+            19U,
+            &found) != MINIRV_OK ||
+        found->number != file_number)
+    {
+        test_fail("path_absolute");
+    }
+    (void)inode_put(found);
+    test_pass("path_absolute");
+
+    if (
+        path_resolve(alpha, "beta/../beta/file", 17U, &found) !=
+            MINIRV_OK ||
+        found->number != file_number)
+    {
+        test_fail("path_relative");
+    }
+    (void)inode_put(found);
+    test_pass("path_relative");
+
+    if (
+        path_resolve_parent(
+            0,
+            "/alpha/beta/file/",
+            17U,
+            &parent,
+            name,
+            &name_length,
+            &trailing_slash) != MINIRV_OK ||
+        parent->number != beta->number ||
+        name_length != 4U ||
+        name[0] != 'f' ||
+        name[1] != 'i' ||
+        name[2] != 'l' ||
+        name[3] != 'e' ||
+        trailing_slash == 0)
+    {
+        test_fail("path_parent");
+    }
+    (void)inode_put(parent);
+    test_pass("path_parent");
+
+    if (
+        path_resolve(0, "/alpha/beta/file/", 17U, &found) !=
+            MINIRV_EINVAL ||
+        path_resolve(0, "/alpha/beta/", 12U, &found) != MINIRV_OK ||
+        found->number != beta->number)
+    {
+        test_fail("path_trailing_slash");
+    }
+    (void)inode_put(found);
+    test_pass("path_trailing_slash");
+
+    (void)inode_put(file);
+    (void)inode_put(beta);
+    (void)inode_put(alpha);
+    (void)inode_put(root);
+    if (
+        buffer_cache_flush() != MINIRV_OK ||
+        buffer_cache_system_init() != MINIRV_OK ||
+        filesystem_init_early() != MINIRV_OK ||
+        filesystem_init_late() != MINIRV_OK ||
+        path_resolve(0, "/alpha/beta/file", 16U, &file) != MINIRV_OK ||
+        file->number != file_number ||
+        path_resolve(0, "/alpha/beta", 11U, &beta) != MINIRV_OK ||
+        path_resolve(0, "/alpha", 6U, &alpha) != MINIRV_OK ||
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK)
+    {
+        test_fail("path_persistence");
+    }
+    test_pass("path_persistence");
+
+    if (
+        directory_remove(beta, "file", 4U, &removed) != MINIRV_OK ||
+        inode_put(removed) != MINIRV_OK ||
+        directory_remove(alpha, "beta", 4U, &removed) != MINIRV_OK ||
+        inode_put(removed) != MINIRV_OK ||
+        directory_remove(root, "alpha", 5U, &removed) != MINIRV_OK ||
+        inode_put(removed) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+
+    if (inode_lock(file) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    if (inode_free(file) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    inode_unlock(file);
+    (void)inode_put(file);
+
+    if (inode_lock(beta) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    if (inode_free(beta) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    inode_unlock(beta);
+    (void)inode_put(beta);
+
+    if (inode_lock(alpha) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    if (inode_free(alpha) != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    inode_unlock(alpha);
+    (void)inode_put(alpha);
+    (void)inode_put(root);
+
+    if (buffer_cache_flush() != MINIRV_OK)
+    {
+        test_fail("path_cleanup");
+    }
+    test_pass("path_resolution");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -503,6 +661,7 @@ void run_standard_tests(void)
     test_bitmap_allocation();
     test_inode_data();
     test_directory_entries();
+    test_path_resolution();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();

@@ -50,7 +50,17 @@ DIRECTORY_OBJS := mocks/mock_spinlock.o \
 	              ../../build/host/directory.o \
 	              test_directory.o
 
-.PHONY: all console uart usercopy buffer-cache bitmap inode directory mkfs io clean
+PATH_OBJS := mocks/mock_spinlock.o \
+	         mocks/mock_block_device.o \
+	         mocks/mock_superblock.o \
+	         ../../build/host/buffer_cache.o \
+	         ../../build/host/bitmap.o \
+	         ../../build/host/inode.o \
+	         ../../build/host/directory.o \
+	         ../../build/host/path.o \
+	         test_path.o
+
+.PHONY: all console uart usercopy buffer-cache bitmap inode directory path mkfs io clean
 
 all: io
 
@@ -82,11 +92,15 @@ directory: $(DIRECTORY_OBJS)
 	$(CC) $(CFLAGS_TEST) -o test-directory $^
 	./test-directory
 
+path: $(PATH_OBJS)
+	$(CC) $(CFLAGS_TEST) -o test-path $^
+	./test-path
+
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
 	./test-mkfs ../../build/mkfs
 
-io: console uart usercopy buffer-cache bitmap inode directory
+io: console uart usercopy buffer-cache bitmap inode directory path
 	@echo "=== All I/O tests passed ==="
 
 # ---- 生产代码以测试模式编译 ----
@@ -127,6 +141,14 @@ io: console uart usercopy buffer-cache bitmap inode directory
 	mkdir -p ../../build/host
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+../../build/host/path.o: ../../kernel/io/filesystem/path.c \
+		../../kernel/io/filesystem/path_internal.h \
+		../../kernel/io/filesystem/directory_internal.h \
+		../../kernel/io/filesystem/inode_internal.h \
+		mocks/mock_spinlock.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 ../../build/mkfs:
 	$(MAKE) -C ../.. mkfs
 
@@ -154,6 +176,10 @@ test_directory.o: test_directory.c test_utils.h mocks/mock_block_device.h \
 		mocks/mock_superblock.h
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+test_path.o: test_path.c test_utils.h mocks/mock_block_device.h \
+		mocks/mock_superblock.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 test_%.o: test_%.c test_utils.h
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
@@ -161,10 +187,11 @@ test_%.o: test_%.c test_utils.h
 
 clean:
 	rm -f test-console test-uart test-usercopy test-buffer-cache test-bitmap \
-		test-inode test-directory test-mkfs
+		test-inode test-directory test-path test-mkfs
 	rm -f $(MOCK_OBJS) mocks/mock_block_device.o mocks/mock_superblock.o \
 		$(PROD_OBJS) ../../build/host/buffer_cache.o \
 		../../build/host/bitmap.o ../../build/host/inode.o \
-		../../build/host/directory.o test_console.o test_uart.o \
+		../../build/host/directory.o ../../build/host/path.o \
+		test_console.o test_uart.o \
 		test_usercopy.o test_buffer_cache.o test_bitmap.o test_mkfs.o
-	rm -f test_inode.o test_directory.o
+	rm -f test_inode.o test_directory.o test_path.o
