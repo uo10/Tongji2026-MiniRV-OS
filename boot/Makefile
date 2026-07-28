@@ -23,6 +23,10 @@ INTERRUPT_SMOKE_ELF := $(BUILD_DIR)/interrupt-smoke.elf
 INTERRUPT_NEGATIVE_ELF := $(BUILD_DIR)/interrupt-negative.elf
 INTERRUPT_INVALID_SOURCE_ELF := \
 	$(BUILD_DIR)/interrupt-invalid-source.elf
+TRAP_SMOKE_ELF := $(BUILD_DIR)/trap-smoke.elf
+TRAP_NEGATIVE_ELF := $(BUILD_DIR)/trap-negative.elf
+TRAP_ILLEGAL_INSTRUCTION_ELF := \
+	$(BUILD_DIR)/trap-illegal-instruction.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -36,11 +40,12 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
-	test-interrupt
+	test-interrupt test-trap
 
 all: $(PRODUCTION_ELF)
 
-test: test-boot test-memory test-vm test-sync test-interrupt
+test: test-boot test-memory test-vm test-sync test-interrupt \
+	test-trap
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -96,6 +101,17 @@ test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
 		-NegativeElf "$(INTERRUPT_NEGATIVE_ELF)" \
 		-InvalidSourceElf "$(INTERRUPT_INVALID_SOURCE_ELF)"
 
+test-trap: $(PRODUCTION_ELF) $(TRAP_SMOKE_ELF) \
+		$(TRAP_NEGATIVE_ELF) $(TRAP_ILLEGAL_INSTRUCTION_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/trap/tests/run_trap_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(TRAP_SMOKE_ELF)" \
+		-NegativeElf "$(TRAP_NEGATIVE_ELF)" \
+		-IllegalInstructionElf "$(TRAP_ILLEGAL_INSTRUCTION_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -108,7 +124,8 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/vm/vm_internal.h \
-		../kernel/include/api/core/memory.h | $(BUILD_DIR)
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/memory.o: ../kernel/core/memory/memory.c \
@@ -136,6 +153,18 @@ $(BUILD_DIR)/interrupt.o: ../kernel/core/interrupt/interrupt.c \
 		../kernel/core/interrupt/interrupt_internal.h \
 		include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/kernel_trap_vector.o: \
+		../kernel/core/trap/kernel_trap_vector.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/trap.o: ../kernel/core/trap/trap.c \
+		../kernel/core/trap/trap_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
@@ -239,13 +268,51 @@ $(BUILD_DIR)/interrupt_invalid_source.o: \
 	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
 		-DMINIRV_INTERRUPT_TEST_INVALID_SOURCE -c $< -o $@
 
+$(BUILD_DIR)/trap_register_probe.o: \
+		../kernel/core/trap/tests/trap_register_probe.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/trap_smoke.o: \
+		../kernel/core/trap/tests/trap_smoke.c \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/tests/trap_register_probe.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_TRAP_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/trap_negative.o: \
+		../kernel/core/trap/tests/trap_smoke.c \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/tests/trap_register_probe.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_TRAP_TEST_HARTS=4 \
+		-DMINIRV_TRAP_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/trap_illegal_instruction.o: \
+		../kernel/core/trap/tests/trap_smoke.c \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/tests/trap_register_probe.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_TRAP_TEST_HARTS=4 \
+		-DMINIRV_TRAP_TEST_ILLEGAL_INSTRUCTION -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o linker.ld
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o -o $@
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o \
+		$(BUILD_DIR)/trap.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -347,3 +414,39 @@ $(INTERRUPT_INVALID_SOURCE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/interrupt_test_vector.o \
 		$(BUILD_DIR)/interrupt_invalid_source.o -o $@
+
+$(TRAP_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_smoke.o -o $@
+
+$(TRAP_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_negative.o -o $@
+
+$(TRAP_ILLEGAL_INSTRUCTION_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_illegal_instruction.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/trap_register_probe.o \
+		$(BUILD_DIR)/trap_illegal_instruction.o -o $@

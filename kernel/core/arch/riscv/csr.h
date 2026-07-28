@@ -4,11 +4,13 @@
 #include "../../../include/base/types.h"
 
 #define RISCV_SSTATUS_SIE (1ULL << 1)
+#define RISCV_SSTATUS_SPP (1ULL << 8)
 #define RISCV_SIE_SSIE (1ULL << 1)
 #define RISCV_SIE_SEIE (1ULL << 9)
 #define RISCV_SIP_SSIP (1ULL << 1)
 #define RISCV_SCAUSE_INTERRUPT (1ULL << 63)
 #define RISCV_SCAUSE_SUPERVISOR_SOFTWARE 1ULL
+#define RISCV_SCAUSE_SUPERVISOR_EXTERNAL 9ULL
 
 static inline u64 riscv_read_sstatus(void)
 {
@@ -79,6 +81,20 @@ static inline u64 riscv_read_scause(void)
 {
   u64 value;
   __asm__ volatile("csrr %0, scause" : "=r"(value));
+  return value;
+}
+
+static inline vaddr_t riscv_read_sepc(void)
+{
+  vaddr_t value;
+  __asm__ volatile("csrr %0, sepc" : "=r"(value));
+  return value;
+}
+
+static inline vaddr_t riscv_read_stval(void)
+{
+  vaddr_t value;
+  __asm__ volatile("csrr %0, stval" : "=r"(value));
   return value;
 }
 

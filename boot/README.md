@@ -51,7 +51,8 @@
 6. 所有 hart 调用 `kernel_main` 并初始化各自的中断嵌套状态。
 7. hart 0 初始化物理页分配器、Sv39 内核页表和 PLIC 全局状态。
 8. 其他 hart 等待全局状态就绪，随后各自写入 `satp`、刷新 TLB 并初始化 PLIC context。
-9. Trap 模块完成前保持全局 S 中断关闭；所有 hart 记录启动状态并等待后续模块接管。
+9. 每个 hart 安装内核 Trap 向量，再启用 Supervisor 时钟和全局 S 中断。
+10. 所有 hart 记录启动状态，并在等待循环中持续处理时钟 Trap。
 
 ## 构建与测试
 
@@ -65,6 +66,7 @@ make -C boot test-memory
 make -C boot test-vm
 make -C boot test-sync
 make -C boot test-interrupt
+make -C boot test-trap
 ```
 
 例如：
@@ -75,7 +77,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。同步测试验证锁竞争和中断嵌套；中断测试验证每 hart 真实周期 tick、PLIC context 和非法 source。每组测试均包含故障注入或 fail-stop 反向检查。
+`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。同步测试验证锁竞争和中断嵌套；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop。每组测试均包含故障注入或反向检查。
 
 ## 验收标准
 
