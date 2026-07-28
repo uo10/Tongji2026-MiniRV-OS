@@ -5,6 +5,13 @@
 
 extern u8 __kernel_start[];
 extern u8 __kernel_end[];
+extern u8 __boot_stack_bottom[];
+extern u8 __text_start[];
+extern u8 __text_end[];
+extern u8 __rodata_start[];
+extern u8 __rodata_end[];
+extern u8 __data_start[];
+extern u8 __data_end[];
 extern u8 __bss_start[];
 extern u8 __bss_end[];
 

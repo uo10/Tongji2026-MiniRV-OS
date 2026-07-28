@@ -1,4 +1,5 @@
 #include "../include/boot_config.h"
+#include "../include/linker_symbols.h"
 #include "../../kernel/core/arch/riscv/csr.h"
 #include "../../kernel/include/base/types.h"
 
@@ -9,8 +10,6 @@
 #define MINIRV_QEMU_TEST_ADDRESS 0x00100000ULL
 #define MINIRV_QEMU_TEST_PASS 0x00005555U
 #define MINIRV_QEMU_TEST_FAIL 0x00013333U
-
-extern u8 __boot_stack_bottom[];
 
 volatile u64 boot_test_bss_sentinel;
 static volatile u64 boot_test_arrived;

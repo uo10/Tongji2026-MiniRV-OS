@@ -17,23 +17,30 @@ SECTIONS
   . = ORIGIN(ram);
   __kernel_start = .;
 
-  .text : ALIGN(16)
+  .text ALIGN(4096) :
   {
+    __text_start = .;
     KEEP(*(.text.boot))
     KEEP(*(.text.memory.public))
+    KEEP(*(.text.vm.public))
     *(.text .text.*)
+    __text_end = .;
   } > ram :text
 
-  .rodata : ALIGN(16)
+  .rodata ALIGN(4096) :
   {
+    __rodata_start = .;
     *(.rodata .rodata.*)
+    __rodata_end = .;
   } > ram :text
 
-  .data : ALIGN(16)
+  .data ALIGN(4096) :
   {
+    __data_start = .;
     *(.data.boot)
     *(.data .data.*)
     *(.sdata .sdata.*)
+    __data_end = .;
   } > ram :data
 
   . = ALIGN(16);
@@ -47,7 +54,7 @@ SECTIONS
     *(COMMON)
   } > ram :data
 
-  . = ALIGN(8);
+  . = ALIGN(4096);
   __bss_end = .;
   __kernel_end = .;
 
@@ -60,5 +67,7 @@ SECTIONS
 }
 
 ASSERT(_start == 0x80000000, "kernel entry must be 0x80000000")
-ASSERT((__bss_start & 7) == 0, "BSS start must be 8-byte aligned")
-ASSERT((__bss_end & 7) == 0, "BSS end must be 8-byte aligned")
+ASSERT((__text_start & 4095) == 0, "text must be page aligned")
+ASSERT((__rodata_start & 4095) == 0, "rodata must be page aligned")
+ASSERT((__data_start & 4095) == 0, "data must be page aligned")
+ASSERT((__kernel_end & 4095) == 0, "kernel end must be page aligned")

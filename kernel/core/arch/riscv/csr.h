@@ -26,6 +26,16 @@ static inline u64 riscv_read_satp(void)
   return value;
 }
 
+static inline void riscv_write_satp(u64 value)
+{
+  __asm__ volatile("csrw satp, %0" : : "r"(value) : "memory");
+}
+
+static inline void riscv_flush_tlb_all(void)
+{
+  __asm__ volatile("sfence.vma zero, zero" ::: "memory");
+}
+
 static inline void riscv_memory_fence(void)
 {
   __asm__ volatile("fence rw, rw" ::: "memory");
