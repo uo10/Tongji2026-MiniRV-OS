@@ -2,6 +2,7 @@
 #include "../../../../boot/include/linker_symbols.h"
 #include "../../../include/api/core/memory.h"
 #include "../../arch/riscv/csr.h"
+#include "../../sync/sync_internal.h"
 
 #ifndef MINIRV_MEMORY_TEST_HARTS
 #define MINIRV_MEMORY_TEST_HARTS 4
@@ -170,6 +171,8 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
       device_tree_address == 0) {
     finish_test(1);
   }
+
+  sync_cpu_init();
 
   if (hart_id == 0) {
     memory_system_init();

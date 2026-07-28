@@ -15,6 +15,10 @@ MEMORY_NEGATIVE_ELF := $(BUILD_DIR)/memory-negative.elf
 MEMORY_DOUBLE_FREE_ELF := $(BUILD_DIR)/memory-double-free.elf
 VM_SMOKE_ELF := $(BUILD_DIR)/vm-smoke.elf
 VM_NEGATIVE_ELF := $(BUILD_DIR)/vm-negative.elf
+SYNC_SMOKE_ELF := $(BUILD_DIR)/sync-smoke.elf
+SYNC_NEGATIVE_ELF := $(BUILD_DIR)/sync-negative.elf
+SYNC_DOUBLE_ACQUIRE_ELF := $(BUILD_DIR)/sync-double-acquire.elf
+SYNC_WRONG_RELEASE_ELF := $(BUILD_DIR)/sync-wrong-release.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -27,11 +31,11 @@ ASFLAGS := $(COMMON_FLAGS)
 LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
-.PHONY: all test test-boot test-memory test-vm
+.PHONY: all test test-boot test-memory test-vm test-sync
 
 all: $(PRODUCTION_ELF)
 
-test: test-boot test-memory test-vm
+test: test-boot test-memory test-vm test-sync
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -63,6 +67,19 @@ test-vm: $(PRODUCTION_ELF) $(VM_SMOKE_ELF) $(VM_NEGATIVE_ELF)
 		-SmokeElf "$(VM_SMOKE_ELF)" \
 		-NegativeElf "$(VM_NEGATIVE_ELF)"
 
+test-sync: $(PRODUCTION_ELF) $(SYNC_SMOKE_ELF) \
+		$(SYNC_NEGATIVE_ELF) $(SYNC_DOUBLE_ACQUIRE_ELF) \
+		$(SYNC_WRONG_RELEASE_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/sync/tests/run_sync_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(SYNC_SMOKE_ELF)" \
+		-NegativeElf "$(SYNC_NEGATIVE_ELF)" \
+		-DoubleAcquireElf "$(SYNC_DOUBLE_ACQUIRE_ELF)" \
+		-WrongReleaseElf "$(SYNC_WRONG_RELEASE_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -72,12 +89,14 @@ $(BUILD_DIR)/entry.o: entry.S include/boot_config.h | $(BUILD_DIR)
 
 $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/sync/sync_internal.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/memory.o: ../kernel/core/memory/memory.c \
 		../kernel/core/memory/memory_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h \
 		../kernel/include/api/core/memory.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -87,6 +106,13 @@ $(BUILD_DIR)/vm.o: ../kernel/core/vm/vm.c \
 		include/linker_symbols.h \
 		../kernel/include/api/core/memory.h \
 		../kernel/include/api/core/usercopy.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/spinlock.o: ../kernel/core/sync/spinlock.c \
+		../kernel/core/sync/sync_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
@@ -102,37 +128,69 @@ $(BUILD_DIR)/boot_negative.o: tests/boot_smoke.c include/boot_config.h \
 
 $(BUILD_DIR)/memory_smoke.o: ../kernel/core/memory/tests/memory_smoke.c \
 		../kernel/core/memory/memory_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_MEMORY_TEST_HARTS=4 -c $< -o $@
 
 $(BUILD_DIR)/memory_negative.o: ../kernel/core/memory/tests/memory_smoke.c \
 		../kernel/core/memory/memory_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_MEMORY_TEST_HARTS=4 \
 		-DMINIRV_MEMORY_TEST_FORCE_FAILURE -c $< -o $@
 
 $(BUILD_DIR)/memory_double_free.o: ../kernel/core/memory/tests/memory_smoke.c \
 		../kernel/core/memory/memory_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_MEMORY_TEST_HARTS=4 \
 		-DMINIRV_MEMORY_TEST_DOUBLE_FREE -c $< -o $@
 
 $(BUILD_DIR)/vm_smoke.o: ../kernel/core/vm/tests/vm_smoke.c \
 		../kernel/core/vm/vm_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_VM_TEST_HARTS=4 -c $< -o $@
 
 $(BUILD_DIR)/vm_negative.o: ../kernel/core/vm/tests/vm_smoke.c \
 		../kernel/core/vm/vm_internal.h \
+		../kernel/core/sync/sync_internal.h \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_VM_TEST_HARTS=4 \
 		-DMINIRV_VM_TEST_FORCE_FAILURE -c $< -o $@
 
+$(BUILD_DIR)/sync_smoke.o: ../kernel/core/sync/tests/sync_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 -c $< -o $@
+
+$(BUILD_DIR)/sync_negative.o: ../kernel/core/sync/tests/sync_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 \
+		-DMINIRV_SYNC_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/sync_double_acquire.o: \
+		../kernel/core/sync/tests/sync_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 \
+		-DMINIRV_SYNC_TEST_DOUBLE_ACQUIRE -c $< -o $@
+
+$(BUILD_DIR)/sync_wrong_release.o: \
+		../kernel/core/sync/tests/sync_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 \
+		-DMINIRV_SYNC_TEST_WRONG_RELEASE -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
-		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o linker.ld
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
-		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o -o $@
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -143,31 +201,64 @@ $(NEGATIVE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_negative.o linker.ld
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_negative.o -o $@
 
 $(MEMORY_SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/memory_smoke.o linker.ld
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/memory_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/memory_smoke.o -o $@
 
 $(MEMORY_NEGATIVE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/memory_negative.o linker.ld
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/memory_negative.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/memory_negative.o -o $@
 
 $(MEMORY_DOUBLE_FREE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/memory_double_free.o linker.ld
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/memory_double_free.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/memory_double_free.o -o $@
 
 $(VM_SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/vm.o $(BUILD_DIR)/vm_smoke.o linker.ld
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/vm.o $(BUILD_DIR)/vm_smoke.o -o $@
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_smoke.o -o $@
 
 $(VM_NEGATIVE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/vm.o $(BUILD_DIR)/vm_negative.o linker.ld
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_negative.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
-		$(BUILD_DIR)/vm.o $(BUILD_DIR)/vm_negative.o -o $@
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_negative.o -o $@
+
+$(SYNC_SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_smoke.o -o $@
+
+$(SYNC_NEGATIVE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_negative.o -o $@
+
+$(SYNC_DOUBLE_ACQUIRE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_double_acquire.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_double_acquire.o -o $@
+
+$(SYNC_WRONG_RELEASE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_wrong_release.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sync_wrong_release.o -o $@

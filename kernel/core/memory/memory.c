@@ -2,6 +2,7 @@
 #include "../../../boot/include/linker_symbols.h"
 #include "../../include/api/core/memory.h"
 #include "../arch/riscv/csr.h"
+#include "../sync/sync_internal.h"
 
 #define MEMORY_PUBLIC __attribute__((section(".text.memory.public")))
 
@@ -10,7 +11,7 @@ struct free_page {
 };
 
 struct physical_memory_state {
-  volatile u32 lock;
+  struct spinlock lock;
   volatile u32 initialized;
   struct free_page *free_list;
   paddr_t managed_start;
@@ -54,29 +55,6 @@ static void bitmap_clear(u64 index)
   memory_state.allocated_bitmap[word] &= ~(1ULL << bit);
 }
 
-static void memory_lock_acquire(void)
-{
-  u32 previous;
-  u32 locked = 1;
-
-  do {
-    __asm__ volatile(
-        "amoswap.w.aq %0, %2, (%1)"
-        : "=r"(previous)
-        : "r"(&memory_state.lock), "r"(locked)
-        : "memory");
-  } while (previous != 0);
-}
-
-static void memory_lock_release(void)
-{
-  __asm__ volatile(
-      "amoswap.w.rl zero, zero, (%0)"
-      :
-      : "r"(&memory_state.lock)
-      : "memory");
-}
-
 __attribute__((noreturn))
 static void memory_fail_stop(void)
 {
@@ -108,7 +86,7 @@ void memory_system_init(void)
     memory_fail_stop();
   }
 
-  memory_state.lock = 0;
+  spinlock_init(&memory_state.lock, "physical-memory");
   memory_state.free_list = (struct free_page *)0;
   memory_state.managed_start = align_up_page(kernel_end);
   memory_state.managed_end = MINIRV_MEMORY_PHYSICAL_END;
@@ -156,11 +134,11 @@ void *page_alloc(void)
     return (void *)0;
   }
 
-  memory_lock_acquire();
+  spinlock_acquire(&memory_state.lock);
   page = memory_state.free_list;
 
   if (page == (struct free_page *)0) {
-    memory_lock_release();
+    spinlock_release(&memory_state.lock);
     return (void *)0;
   }
 
@@ -174,7 +152,7 @@ void *page_alloc(void)
 
   bitmap_set(index);
   --memory_state.free_pages;
-  memory_lock_release();
+  spinlock_release(&memory_state.lock);
 
   zero_page(page);
   return page;
@@ -196,7 +174,7 @@ void page_free(void *page)
   }
 
   index = page_index(address);
-  memory_lock_acquire();
+  spinlock_acquire(&memory_state.lock);
 
   if (bitmap_test(index) == 0) {
     memory_fail_stop();
@@ -208,7 +186,7 @@ void page_free(void *page)
   bitmap_clear(index);
   ++memory_state.free_pages;
 
-  memory_lock_release();
+  spinlock_release(&memory_state.lock);
 }
 
 MEMORY_PUBLIC
@@ -230,9 +208,9 @@ u64 memory_free_pages(void)
     return 0;
   }
 
-  memory_lock_acquire();
+  spinlock_acquire(&memory_state.lock);
   free_pages = memory_state.free_pages;
-  memory_lock_release();
+  spinlock_release(&memory_state.lock);
 
   return free_pages;
 }

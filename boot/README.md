@@ -48,9 +48,10 @@
 3. hart 0 清零 BSS，其他 hart 等待清零屏障。
 4. 启动代码配置委托、PMP、计数器权限、`satp`、`mstatus` 与 `mepc`。
 5. `mret` 进入 S Mode，关闭 S Mode 中断并安装早期 Trap 停机入口。
-6. 所有 hart 调用 `kernel_main`；hart 0 初始化物理页分配器并建立 Sv39 内核页表。
-7. 其他 hart 等待内核地址空间就绪，随后各自写入 `satp`、刷新 TLB。
-8. 所有 hart 记录启动状态并等待后续模块接管。
+6. 所有 hart 调用 `kernel_main` 并初始化各自的中断嵌套状态。
+7. hart 0 初始化物理页分配器并建立 Sv39 内核页表。
+8. 其他 hart 等待内核地址空间就绪，随后各自写入 `satp`、刷新 TLB。
+9. 所有 hart 记录启动状态并等待后续模块接管。
 
 ## 构建与测试
 
@@ -62,6 +63,7 @@ make -C boot test
 make -C boot test-boot
 make -C boot test-memory
 make -C boot test-vm
+make -C boot test-sync
 ```
 
 例如：
@@ -72,7 +74,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；`test-boot`、`test-memory` 和 `test-vm` 可以单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。测试还会构建一个故意失败的镜像，确认反向测试可以捕获启动错误。
+`test` 会运行当前全部 A 模块测试；`test-boot`、`test-memory`、`test-vm` 和 `test-sync` 可以单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。同步测试还会验证 4 hart 锁竞争、中断嵌套恢复、重复获取和错误所有者释放。每组测试均包含故障注入或 fail-stop 反向检查。
 
 ## 验收标准
 

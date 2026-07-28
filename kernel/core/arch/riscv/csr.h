@@ -12,6 +12,35 @@ static inline u64 riscv_read_sstatus(void)
   return value;
 }
 
+static inline u64 riscv_read_hart_id(void)
+{
+  u64 value;
+  __asm__ volatile("mv %0, tp" : "=r"(value));
+  return value;
+}
+
+static inline u64 riscv_interrupt_disable(void)
+{
+  u64 previous;
+
+  __asm__ volatile(
+      "csrrc %0, sstatus, %1"
+      : "=r"(previous)
+      : "r"(RISCV_SSTATUS_SIE)
+      : "memory");
+
+  return previous;
+}
+
+static inline void riscv_interrupt_enable(void)
+{
+  __asm__ volatile(
+      "csrs sstatus, %0"
+      :
+      : "r"(RISCV_SSTATUS_SIE)
+      : "memory");
+}
+
 static inline u64 riscv_read_sie(void)
 {
   u64 value;
