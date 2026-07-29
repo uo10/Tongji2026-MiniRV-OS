@@ -3,6 +3,7 @@
 #include "../kernel/core/interrupt/interrupt_internal.h"
 #include "../kernel/core/sync/sync_internal.h"
 #include "../kernel/core/vm/vm_internal.h"
+#include "../kernel/include/api/core/syscall.h"
 #include "../kernel/include/api/core/trap.h"
 #include "../kernel/include/api/core/memory.h"
 #include "../kernel/include/base/types.h"
@@ -22,6 +23,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     vm_system_init();
     interrupt_system_init();
     trap_system_init();
+    syscall_system_init();
     riscv_memory_fence();
     boot_address_space_ready = 1;
   } else {

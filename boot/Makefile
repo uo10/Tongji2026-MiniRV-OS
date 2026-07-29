@@ -27,6 +27,14 @@ TRAP_SMOKE_ELF := $(BUILD_DIR)/trap-smoke.elf
 TRAP_NEGATIVE_ELF := $(BUILD_DIR)/trap-negative.elf
 TRAP_ILLEGAL_INSTRUCTION_ELF := \
 	$(BUILD_DIR)/trap-illegal-instruction.elf
+SYSCALL_SMOKE_ELF := $(BUILD_DIR)/syscall-smoke.elf
+SYSCALL_NEGATIVE_ELF := $(BUILD_DIR)/syscall-negative.elf
+SYSCALL_UNINITIALIZED_ELF := \
+	$(BUILD_DIR)/syscall-uninitialized.elf
+SYSCALL_NO_CONTEXT_ELF := \
+	$(BUILD_DIR)/syscall-no-context.elf
+SYSCALL_REENTRANT_ELF := \
+	$(BUILD_DIR)/syscall-reentrant.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -40,12 +48,12 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
-	test-interrupt test-trap
+	test-interrupt test-trap test-syscall
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-interrupt \
-	test-trap
+	test-trap test-syscall
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -112,6 +120,20 @@ test-trap: $(PRODUCTION_ELF) $(TRAP_SMOKE_ELF) \
 		-NegativeElf "$(TRAP_NEGATIVE_ELF)" \
 		-IllegalInstructionElf "$(TRAP_ILLEGAL_INSTRUCTION_ELF)"
 
+test-syscall: $(PRODUCTION_ELF) $(SYSCALL_SMOKE_ELF) \
+		$(SYSCALL_NEGATIVE_ELF) $(SYSCALL_UNINITIALIZED_ELF) \
+		$(SYSCALL_NO_CONTEXT_ELF) $(SYSCALL_REENTRANT_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/syscall/tests/run_syscall_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(SYSCALL_SMOKE_ELF)" \
+		-NegativeElf "$(SYSCALL_NEGATIVE_ELF)" \
+		-UninitializedElf "$(SYSCALL_UNINITIALIZED_ELF)" \
+		-NoContextElf "$(SYSCALL_NO_CONTEXT_ELF)" \
+		-ReentrantElf "$(SYSCALL_REENTRANT_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -125,6 +147,7 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/syscall.h \
 		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
@@ -165,6 +188,17 @@ $(BUILD_DIR)/trap.o: ../kernel/core/trap/trap.c \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/include/api/core/trap.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
+		../kernel/core/syscall/syscall_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/include/api/core/syscall.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
@@ -302,17 +336,63 @@ $(BUILD_DIR)/trap_illegal_instruction.o: \
 	$(CC) $(CFLAGS) -DMINIRV_TRAP_TEST_HARTS=4 \
 		-DMINIRV_TRAP_TEST_ILLEGAL_INSTRUCTION -c $< -o $@
 
+$(BUILD_DIR)/syscall_smoke.o: \
+		../kernel/core/syscall/tests/syscall_smoke.c \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/syscall.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/syscall_negative.o: \
+		../kernel/core/syscall/tests/syscall_smoke.c \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/syscall.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
+		-DMINIRV_SYSCALL_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/syscall_uninitialized.o: \
+		../kernel/core/syscall/tests/syscall_smoke.c \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/syscall.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
+		-DMINIRV_SYSCALL_TEST_UNINITIALIZED -c $< -o $@
+
+$(BUILD_DIR)/syscall_no_context.o: \
+		../kernel/core/syscall/tests/syscall_smoke.c \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/syscall.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
+		-DMINIRV_SYSCALL_TEST_NO_CONTEXT -c $< -o $@
+
+$(BUILD_DIR)/syscall_reentrant.o: \
+		../kernel/core/syscall/tests/syscall_smoke.c \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/syscall.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
+		-DMINIRV_SYSCALL_TEST_REENTRANT -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/syscall.o \
 		linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
-		$(BUILD_DIR)/trap.o -o $@
+		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -450,3 +530,53 @@ $(TRAP_ILLEGAL_INSTRUCTION_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
 		$(BUILD_DIR)/trap_register_probe.o \
 		$(BUILD_DIR)/trap_illegal_instruction.o -o $@
+
+$(SYSCALL_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_smoke.o -o $@
+
+$(SYSCALL_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_negative.o -o $@
+
+$(SYSCALL_UNINITIALIZED_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_uninitialized.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_uninitialized.o -o $@
+
+$(SYSCALL_NO_CONTEXT_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_no_context.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_no_context.o -o $@
+
+$(SYSCALL_REENTRANT_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_reentrant.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall_reentrant.o -o $@
