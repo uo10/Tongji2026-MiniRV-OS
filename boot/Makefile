@@ -35,6 +35,16 @@ SYSCALL_NO_CONTEXT_ELF := \
 	$(BUILD_DIR)/syscall-no-context.elf
 SYSCALL_REENTRANT_ELF := \
 	$(BUILD_DIR)/syscall-reentrant.elf
+PROCESS_SMOKE_ELF := $(BUILD_DIR)/process-smoke.elf
+PROCESS_NEGATIVE_ELF := $(BUILD_DIR)/process-negative.elf
+PROCESS_UNINITIALIZED_ELF := \
+	$(BUILD_DIR)/process-uninitialized.elf
+PROCESS_DOUBLE_ATTACH_ELF := \
+	$(BUILD_DIR)/process-double-attach.elf
+PROCESS_REAP_RUNNING_ELF := \
+	$(BUILD_DIR)/process-reap-running.elf
+PROCESS_INVALID_SLEEP_ELF := \
+	$(BUILD_DIR)/process-invalid-sleep.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -48,12 +58,12 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
-	test-interrupt test-trap test-syscall
+	test-interrupt test-trap test-syscall test-process
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-interrupt \
-	test-trap test-syscall
+	test-trap test-syscall test-process
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -134,6 +144,23 @@ test-syscall: $(PRODUCTION_ELF) $(SYSCALL_SMOKE_ELF) \
 		-NoContextElf "$(SYSCALL_NO_CONTEXT_ELF)" \
 		-ReentrantElf "$(SYSCALL_REENTRANT_ELF)"
 
+test-process: $(PRODUCTION_ELF) $(PROCESS_SMOKE_ELF) \
+		$(PROCESS_NEGATIVE_ELF) $(PROCESS_UNINITIALIZED_ELF) \
+		$(PROCESS_DOUBLE_ATTACH_ELF) \
+		$(PROCESS_REAP_RUNNING_ELF) \
+		$(PROCESS_INVALID_SLEEP_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/process/tests/run_process_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(PROCESS_SMOKE_ELF)" \
+		-NegativeElf "$(PROCESS_NEGATIVE_ELF)" \
+		-UninitializedElf "$(PROCESS_UNINITIALIZED_ELF)" \
+		-DoubleAttachElf "$(PROCESS_DOUBLE_ATTACH_ELF)" \
+		-ReapRunningElf "$(PROCESS_REAP_RUNNING_ELF)" \
+		-InvalidSleepElf "$(PROCESS_INVALID_SLEEP_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -147,6 +174,7 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
 		../kernel/include/api/core/syscall.h \
 		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -199,6 +227,16 @@ $(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
 		../kernel/include/api/core/usercopy.h \
 		../kernel/include/base/constants.h \
 		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/process.o: ../kernel/core/process/process.c \
+		../kernel/core/process/process_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/base/constants.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
@@ -381,18 +419,73 @@ $(BUILD_DIR)/syscall_reentrant.o: \
 	$(CC) $(CFLAGS) -DMINIRV_SYSCALL_TEST_HARTS=4 \
 		-DMINIRV_SYSCALL_TEST_REENTRANT -c $< -o $@
 
+$(BUILD_DIR)/process_smoke.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_negative.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/process_uninitialized.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_TEST_UNINITIALIZED -c $< -o $@
+
+$(BUILD_DIR)/process_double_attach.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_TEST_DOUBLE_ATTACH -c $< -o $@
+
+$(BUILD_DIR)/process_reap_running.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_TEST_REAP_RUNNING -c $< -o $@
+
+$(BUILD_DIR)/process_invalid_sleep.o: \
+		../kernel/core/process/tests/process_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_TEST_INVALID_SLEEP -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
-		$(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
 		linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
-		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o -o $@
+		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/process.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -580,3 +673,63 @@ $(SYSCALL_REENTRANT_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/syscall.o \
 		$(BUILD_DIR)/syscall_reentrant.o -o $@
+
+$(PROCESS_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_smoke.o -o $@
+
+$(PROCESS_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_negative.o -o $@
+
+$(PROCESS_UNINITIALIZED_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_uninitialized.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_uninitialized.o -o $@
+
+$(PROCESS_DOUBLE_ATTACH_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_double_attach.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_double_attach.o -o $@
+
+$(PROCESS_REAP_RUNNING_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_reap_running.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_reap_running.o -o $@
+
+$(PROCESS_INVALID_SLEEP_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_invalid_sleep.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process_invalid_sleep.o -o $@

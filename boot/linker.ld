@@ -28,6 +28,7 @@ SECTIONS
     KEEP(*(.text.trap.public))
     KEEP(*(.text.trap.vector))
     KEEP(*(.text.syscall.public))
+    KEEP(*(.text.process.public))
     *(.text .text.*)
     __text_end = .;
   } > ram :text

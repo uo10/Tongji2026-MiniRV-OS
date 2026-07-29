@@ -1,0 +1,551 @@
+#include "process_internal.h"
+#include "../../../boot/include/boot_config.h"
+#include "../../include/api/core/memory.h"
+#include "../../include/api/core/process.h"
+#include "../../include/base/constants.h"
+#include "../arch/riscv/csr.h"
+
+#define PROCESS_PUBLIC \
+  __attribute__((section(".text.process.public")))
+#define MINIRV_PROCESS_MAX_PID 0x7fffffffU
+
+static volatile u32 process_initialized;
+static struct spinlock process_table_lock;
+static struct process
+    process_table[MINIRV_PROCESS_TABLE_CAPACITY];
+static struct process *
+    process_current_by_hart[MINIRV_BOOT_MAX_HARTS];
+static u32 process_next_id;
+
+__attribute__((noreturn))
+static void process_fail_stop(void)
+{
+  (void)riscv_interrupt_disable();
+
+  for (;;) {
+    riscv_wait_for_interrupt();
+  }
+}
+
+static u32 current_hart_id(void)
+{
+  u64 hart_id = riscv_read_hart_id();
+
+  if (hart_id >= MINIRV_BOOT_MAX_HARTS) {
+    process_fail_stop();
+  }
+
+  return (u32)hart_id;
+}
+
+static void require_initialized(void)
+{
+  if (process_initialized == 0) {
+    process_fail_stop();
+  }
+}
+
+static void validate_process_pointer(
+    struct process *process)
+{
+  vaddr_t address = (vaddr_t)process;
+  vaddr_t table_start =
+      (vaddr_t)&process_table[0];
+  vaddr_t table_end =
+      (vaddr_t)&process_table[
+          MINIRV_PROCESS_TABLE_CAPACITY];
+
+  if (process == (struct process *)0 ||
+      address < table_start ||
+      address >= table_end ||
+      (address - table_start) %
+          sizeof(struct process) != 0) {
+    process_fail_stop();
+  }
+}
+
+static void clear_process_fields(struct process *process)
+{
+  process->state = PROCESS_UNUSED;
+  process->id = 0;
+  process->parent_id = 0;
+  process->kernel_stack = (void *)0;
+  process->kernel_stack_top = 0;
+  process->address_space = (struct address_space *)0;
+  process->io = (struct process_io *)0;
+  process->sleep_channel = (void *)0;
+  process->exit_status = 0;
+  process->killed = 0;
+  process->running_hart = MINIRV_PROCESS_NO_HART;
+}
+
+static process_id_t allocate_process_id(void)
+{
+  process_id_t id;
+
+  if (process_next_id == 0 ||
+      process_next_id > MINIRV_PROCESS_MAX_PID) {
+    process_fail_stop();
+  }
+
+  id = (process_id_t)process_next_id;
+  ++process_next_id;
+  return id;
+}
+
+static process_id_t validated_parent_id(
+    struct process *parent)
+{
+  process_id_t parent_id = 0;
+
+  if (parent == (struct process *)0) {
+    return 0;
+  }
+
+  validate_process_pointer(parent);
+  spinlock_acquire(&parent->lock);
+  if ((parent->state != PROCESS_EMBRYO &&
+       parent->state != PROCESS_RUNNABLE &&
+       parent->state != PROCESS_RUNNING &&
+       parent->state != PROCESS_SLEEPING) ||
+      parent->id <= 0) {
+    process_fail_stop();
+  }
+
+  parent_id = parent->id;
+  spinlock_release(&parent->lock);
+  return parent_id;
+}
+
+static void rollback_allocating_process(
+    struct process *process)
+{
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_ALLOCATING ||
+      process->kernel_stack != (void *)0 ||
+      process->address_space !=
+          (struct address_space *)0) {
+    process_fail_stop();
+  }
+
+  clear_process_fields(process);
+  spinlock_release(&process->lock);
+}
+
+static void release_process(
+    struct process *process,
+    enum process_state expected_state)
+{
+  struct address_space *address_space;
+  void *kernel_stack;
+  process_id_t process_id;
+  u32 index;
+
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process_table_lock);
+  spinlock_acquire(&process->lock);
+  if (process->state != expected_state ||
+      process->running_hart != MINIRV_PROCESS_NO_HART ||
+      process->kernel_stack == (void *)0 ||
+      process->address_space ==
+          (struct address_space *)0 ||
+      process->io != (struct process_io *)0) {
+    process_fail_stop();
+  }
+
+  address_space = process->address_space;
+  kernel_stack = process->kernel_stack;
+  process_id = process->id;
+  process->state = PROCESS_REAPING;
+  process->address_space = (struct address_space *)0;
+  process->kernel_stack = (void *)0;
+  process->kernel_stack_top = 0;
+  spinlock_release(&process->lock);
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    struct process *candidate = &process_table[index];
+
+    if (candidate == process) {
+      continue;
+    }
+
+    spinlock_acquire(&candidate->lock);
+    if (candidate->state != PROCESS_UNUSED &&
+        candidate->state != PROCESS_REAPING &&
+        candidate->parent_id == process_id) {
+      process_fail_stop();
+    }
+    spinlock_release(&candidate->lock);
+  }
+  spinlock_release(&process_table_lock);
+
+  address_space_destroy(address_space);
+  page_free(kernel_stack);
+
+  spinlock_acquire(&process_table_lock);
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_REAPING) {
+    process_fail_stop();
+  }
+
+  clear_process_fields(process);
+  spinlock_release(&process->lock);
+  spinlock_release(&process_table_lock);
+}
+
+PROCESS_PUBLIC
+void process_system_init(void)
+{
+  u32 index;
+
+  if (current_hart_id() != 0 ||
+      process_initialized != 0) {
+    process_fail_stop();
+  }
+
+  spinlock_init(&process_table_lock, "process-table");
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    spinlock_init(&process_table[index].lock,
+                  "process");
+    clear_process_fields(&process_table[index]);
+  }
+
+  for (index = 0;
+       index < MINIRV_BOOT_MAX_HARTS;
+       ++index) {
+    process_current_by_hart[index] =
+        (struct process *)0;
+  }
+
+  process_next_id = 1;
+  riscv_memory_fence();
+  process_initialized = 1;
+}
+
+struct process *process_allocate(struct process *parent)
+{
+  struct process *process = (struct process *)0;
+  process_id_t parent_id;
+  void *kernel_stack;
+  struct address_space *address_space;
+  u32 index;
+
+  require_initialized();
+
+  spinlock_acquire(&process_table_lock);
+  parent_id = validated_parent_id(parent);
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    spinlock_acquire(&process_table[index].lock);
+    if (process_table[index].state == PROCESS_UNUSED) {
+      process = &process_table[index];
+      process->state = PROCESS_ALLOCATING;
+      process->id = allocate_process_id();
+      process->parent_id = parent_id;
+      spinlock_release(&process->lock);
+      break;
+    }
+    spinlock_release(&process_table[index].lock);
+  }
+  spinlock_release(&process_table_lock);
+
+  if (process == (struct process *)0) {
+    return (struct process *)0;
+  }
+
+  kernel_stack = page_alloc();
+  if (kernel_stack == (void *)0) {
+    rollback_allocating_process(process);
+    return (struct process *)0;
+  }
+
+  address_space = address_space_create();
+  if (address_space == (struct address_space *)0) {
+    page_free(kernel_stack);
+    rollback_allocating_process(process);
+    return (struct process *)0;
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_ALLOCATING ||
+      process->kernel_stack != (void *)0 ||
+      process->address_space !=
+          (struct address_space *)0) {
+    process_fail_stop();
+  }
+
+  process->kernel_stack = kernel_stack;
+  process->kernel_stack_top =
+      (vaddr_t)kernel_stack + MINIRV_PAGE_SIZE;
+  process->address_space = address_space;
+  process->state = PROCESS_EMBRYO;
+  spinlock_release(&process->lock);
+
+  return process;
+}
+
+void process_abort(struct process *process)
+{
+  release_process(process, PROCESS_EMBRYO);
+}
+
+void process_reap(struct process *process)
+{
+  release_process(process, PROCESS_ZOMBIE);
+}
+
+void process_make_runnable(struct process *process)
+{
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_EMBRYO ||
+      process->running_hart != MINIRV_PROCESS_NO_HART) {
+    process_fail_stop();
+  }
+
+  process->state = PROCESS_RUNNABLE;
+  spinlock_release(&process->lock);
+}
+
+void process_attach_current(struct process *process)
+{
+  u32 hart_id;
+
+  require_initialized();
+  validate_process_pointer(process);
+  interrupt_push_disable();
+  hart_id = current_hart_id();
+
+  if (process_current_by_hart[hart_id] !=
+      (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNABLE ||
+      process->running_hart != MINIRV_PROCESS_NO_HART) {
+    process_fail_stop();
+  }
+
+  process->state = PROCESS_RUNNING;
+  process->running_hart = hart_id;
+  process_current_by_hart[hart_id] = process;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  interrupt_pop_restore();
+}
+
+struct process *process_detach_current(
+    enum process_state next_state,
+    void *sleep_channel)
+{
+  struct process *process;
+  u32 hart_id;
+
+  require_initialized();
+  if ((next_state == PROCESS_SLEEPING &&
+       sleep_channel == (void *)0) ||
+      (next_state != PROCESS_SLEEPING &&
+       sleep_channel != (void *)0) ||
+      (next_state != PROCESS_RUNNABLE &&
+       next_state != PROCESS_SLEEPING &&
+       next_state != PROCESS_ZOMBIE)) {
+    process_fail_stop();
+  }
+
+  interrupt_push_disable();
+  hart_id = current_hart_id();
+  process = process_current_by_hart[hart_id];
+
+  if (process == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != hart_id) {
+    process_fail_stop();
+  }
+
+  process->sleep_channel = sleep_channel;
+  process->running_hart = MINIRV_PROCESS_NO_HART;
+  process->state = next_state;
+  process_current_by_hart[hart_id] =
+      (struct process *)0;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  interrupt_pop_restore();
+  return process;
+}
+
+PROCESS_PUBLIC
+struct process *process_current(void)
+{
+  struct process *process;
+  u32 hart_id;
+
+  require_initialized();
+  interrupt_push_disable();
+  hart_id = current_hart_id();
+  process = process_current_by_hart[hart_id];
+
+  if (process != (struct process *)0) {
+    spinlock_acquire(&process->lock);
+    if (process->state != PROCESS_RUNNING ||
+        process->running_hart != hart_id) {
+      process_fail_stop();
+    }
+    spinlock_release(&process->lock);
+  }
+
+  interrupt_pop_restore();
+  return process;
+}
+
+PROCESS_PUBLIC
+struct address_space *process_current_address_space(void)
+{
+  struct process *process = process_current();
+
+  if (process == (struct process *)0) {
+    return (struct address_space *)0;
+  }
+
+  return process->address_space;
+}
+
+PROCESS_PUBLIC
+struct process_io *process_current_io(void)
+{
+  struct process *process = process_current();
+
+  if (process == (struct process *)0) {
+    return (struct process_io *)0;
+  }
+
+  return process->io;
+}
+
+PROCESS_PUBLIC
+process_id_t process_current_id(void)
+{
+  struct process *process = process_current();
+
+  if (process == (struct process *)0) {
+    return 0;
+  }
+
+  return process->id;
+}
+
+PROCESS_PUBLIC
+void process_wakeup(void *channel)
+{
+  u32 index;
+
+  require_initialized();
+  if (channel == (void *)0) {
+    process_fail_stop();
+  }
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    struct process *process = &process_table[index];
+
+    spinlock_acquire(&process->lock);
+    if (process->state == PROCESS_SLEEPING &&
+        process->sleep_channel == channel) {
+      process->sleep_channel = (void *)0;
+      process->state = PROCESS_RUNNABLE;
+    }
+    spinlock_release(&process->lock);
+  }
+}
+
+enum process_state process_state_read(
+    struct process *process)
+{
+  enum process_state state;
+
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  state = process->state;
+  spinlock_release(&process->lock);
+  return state;
+}
+
+process_id_t process_parent_id(
+    struct process *process)
+{
+  process_id_t parent_id;
+
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  parent_id = process->parent_id;
+  spinlock_release(&process->lock);
+  return parent_id;
+}
+
+void *process_kernel_stack_base(
+    struct process *process)
+{
+  void *kernel_stack;
+
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  kernel_stack = process->kernel_stack;
+  spinlock_release(&process->lock);
+  return kernel_stack;
+}
+
+vaddr_t process_kernel_stack_top(
+    struct process *process)
+{
+  vaddr_t kernel_stack_top;
+
+  require_initialized();
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  kernel_stack_top = process->kernel_stack_top;
+  spinlock_release(&process->lock);
+  return kernel_stack_top;
+}
+
+u32 process_table_capacity(void)
+{
+  require_initialized();
+  return MINIRV_PROCESS_TABLE_CAPACITY;
+}
+
+u32 process_count_state(enum process_state state)
+{
+  u32 count = 0;
+  u32 index;
+
+  require_initialized();
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    spinlock_acquire(&process_table[index].lock);
+    if (process_table[index].state == state) {
+      ++count;
+    }
+    spinlock_release(&process_table[index].lock);
+  }
+
+  return count;
+}
