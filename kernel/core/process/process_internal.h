@@ -2,6 +2,7 @@
 #define MINIRV_CORE_PROCESS_INTERNAL_H
 
 #include "../../include/api/core/process.h"
+#include "../scheduler/context.h"
 #include "../sync/sync_internal.h"
 
 #define MINIRV_PROCESS_TABLE_CAPACITY 64U
@@ -31,6 +32,10 @@ struct process {
   i32 exit_status;
   u32 killed;
   u32 running_hart;
+  struct scheduler_context scheduler_context;
+  scheduler_process_entry_t scheduler_entry;
+  void *scheduler_argument;
+  u32 scheduler_context_ready;
 };
 
 struct process *process_allocate(struct process *parent);
@@ -54,5 +59,27 @@ vaddr_t process_kernel_stack_top(
 
 u32 process_table_capacity(void);
 u32 process_count_state(enum process_state state);
+
+void process_scheduler_prepare(
+    struct process *process,
+    vaddr_t initial_program_counter,
+    scheduler_process_entry_t entry,
+    void *argument);
+
+struct process *process_scheduler_claim_next(
+    u32 start_index,
+    u32 *next_index);
+
+struct process *process_scheduler_current_locked(void);
+void process_scheduler_unlock_current(
+    struct process *process);
+
+struct process *process_scheduler_depart_current(
+    enum process_state next_state,
+    void *sleep_channel,
+    i32 exit_status);
+
+void process_scheduler_complete_switch(
+    struct process *process);
 
 #endif

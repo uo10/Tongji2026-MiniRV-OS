@@ -4,6 +4,7 @@
 #include "../kernel/core/sync/sync_internal.h"
 #include "../kernel/core/vm/vm_internal.h"
 #include "../kernel/include/api/core/process.h"
+#include "../kernel/include/api/core/scheduler.h"
 #include "../kernel/include/api/core/syscall.h"
 #include "../kernel/include/api/core/trap.h"
 #include "../kernel/include/api/core/memory.h"
@@ -24,6 +25,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     vm_system_init();
     interrupt_system_init();
     process_system_init();
+    scheduler_system_init();
     trap_system_init();
     syscall_system_init();
     riscv_memory_fence();
@@ -44,6 +46,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   }
 
   riscv_memory_fence();
+  scheduler_run();
 
   for (;;) {
     riscv_wait_for_interrupt();

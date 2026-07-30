@@ -77,6 +77,24 @@ static void clear_process_fields(struct process *process)
   process->exit_status = 0;
   process->killed = 0;
   process->running_hart = MINIRV_PROCESS_NO_HART;
+  process->scheduler_context.return_address = 0;
+  process->scheduler_context.stack_pointer = 0;
+  process->scheduler_context.saved_register_0 = 0;
+  process->scheduler_context.saved_register_1 = 0;
+  process->scheduler_context.saved_register_2 = 0;
+  process->scheduler_context.saved_register_3 = 0;
+  process->scheduler_context.saved_register_4 = 0;
+  process->scheduler_context.saved_register_5 = 0;
+  process->scheduler_context.saved_register_6 = 0;
+  process->scheduler_context.saved_register_7 = 0;
+  process->scheduler_context.saved_register_8 = 0;
+  process->scheduler_context.saved_register_9 = 0;
+  process->scheduler_context.saved_register_10 = 0;
+  process->scheduler_context.saved_register_11 = 0;
+  process->scheduler_entry =
+      (scheduler_process_entry_t)0;
+  process->scheduler_argument = (void *)0;
+  process->scheduler_context_ready = 0;
 }
 
 static process_id_t allocate_process_id(void)
@@ -332,7 +350,8 @@ void process_attach_current(struct process *process)
 
   spinlock_acquire(&process->lock);
   if (process->state != PROCESS_RUNNABLE ||
-      process->running_hart != MINIRV_PROCESS_NO_HART) {
+      process->running_hart != MINIRV_PROCESS_NO_HART ||
+      process->scheduler_context_ready != 0) {
     process_fail_stop();
   }
 
@@ -372,7 +391,8 @@ struct process *process_detach_current(
 
   spinlock_acquire(&process->lock);
   if (process->state != PROCESS_RUNNING ||
-      process->running_hart != hart_id) {
+      process->running_hart != hart_id ||
+      process->scheduler_context_ready != 0) {
     process_fail_stop();
   }
 
@@ -548,4 +568,206 @@ u32 process_count_state(enum process_state state)
   }
 
   return count;
+}
+
+void process_scheduler_prepare(
+    struct process *process,
+    vaddr_t initial_program_counter,
+    scheduler_process_entry_t entry,
+    void *argument)
+{
+  require_initialized();
+  validate_process_pointer(process);
+
+  if (initial_program_counter == 0 ||
+      entry == (scheduler_process_entry_t)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_EMBRYO ||
+      process->kernel_stack == (void *)0 ||
+      process->kernel_stack_top == 0 ||
+      process->running_hart != MINIRV_PROCESS_NO_HART ||
+      process->scheduler_context_ready != 0) {
+    process_fail_stop();
+  }
+
+  process->scheduler_context.return_address =
+      initial_program_counter;
+  process->scheduler_context.stack_pointer =
+      process->kernel_stack_top & ~0xFULL;
+  process->scheduler_context.saved_register_0 = 0;
+  process->scheduler_context.saved_register_1 = 0;
+  process->scheduler_context.saved_register_2 = 0;
+  process->scheduler_context.saved_register_3 = 0;
+  process->scheduler_context.saved_register_4 = 0;
+  process->scheduler_context.saved_register_5 = 0;
+  process->scheduler_context.saved_register_6 = 0;
+  process->scheduler_context.saved_register_7 = 0;
+  process->scheduler_context.saved_register_8 = 0;
+  process->scheduler_context.saved_register_9 = 0;
+  process->scheduler_context.saved_register_10 = 0;
+  process->scheduler_context.saved_register_11 = 0;
+  process->scheduler_entry = entry;
+  process->scheduler_argument = argument;
+  process->scheduler_context_ready = 1;
+  spinlock_release(&process->lock);
+}
+
+struct process *process_scheduler_claim_next(
+    u32 start_index,
+    u32 *next_index)
+{
+  u32 hart_id;
+  u32 offset;
+
+  require_initialized();
+  if (start_index >= MINIRV_PROCESS_TABLE_CAPACITY ||
+      next_index == (u32 *)0) {
+    process_fail_stop();
+  }
+
+  interrupt_push_disable();
+  hart_id = current_hart_id();
+  if (process_current_by_hart[hart_id] !=
+          (struct process *)0 ||
+      spinlock_held_count() != 0) {
+    process_fail_stop();
+  }
+  interrupt_pop_restore();
+
+  for (offset = 0;
+       offset < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++offset) {
+    u32 index =
+        (start_index + offset) %
+        MINIRV_PROCESS_TABLE_CAPACITY;
+    struct process *process = &process_table[index];
+
+    spinlock_acquire(&process->lock);
+    if (process->state != PROCESS_RUNNABLE) {
+      spinlock_release(&process->lock);
+      continue;
+    }
+
+    if (process->scheduler_context_ready == 0 ||
+        process->scheduler_entry ==
+            (scheduler_process_entry_t)0 ||
+        process->running_hart !=
+            MINIRV_PROCESS_NO_HART) {
+      process_fail_stop();
+    }
+
+    process->state = PROCESS_RUNNING;
+    process->running_hart = hart_id;
+    process_current_by_hart[hart_id] = process;
+    *next_index =
+        (index + 1U) %
+        MINIRV_PROCESS_TABLE_CAPACITY;
+    riscv_memory_fence();
+    return process;
+  }
+
+  return (struct process *)0;
+}
+
+struct process *process_scheduler_current_locked(void)
+{
+  struct process *process;
+  u32 hart_id;
+
+  require_initialized();
+  hart_id = current_hart_id();
+  process = process_current_by_hart[hart_id];
+
+  if (process == (struct process *)0 ||
+      spinlock_holding(&process->lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      process->state != PROCESS_RUNNING ||
+      process->running_hart != hart_id) {
+    process_fail_stop();
+  }
+
+  return process;
+}
+
+void process_scheduler_unlock_current(
+    struct process *process)
+{
+  if (process_scheduler_current_locked() != process) {
+    process_fail_stop();
+  }
+
+  spinlock_release(&process->lock);
+}
+
+struct process *process_scheduler_depart_current(
+    enum process_state next_state,
+    void *sleep_channel,
+    i32 exit_status)
+{
+  struct process *process;
+  u32 hart_id;
+
+  require_initialized();
+  if ((next_state == PROCESS_SLEEPING &&
+       sleep_channel == (void *)0) ||
+      (next_state != PROCESS_SLEEPING &&
+       sleep_channel != (void *)0) ||
+      (next_state != PROCESS_RUNNABLE &&
+       next_state != PROCESS_SLEEPING &&
+       next_state != PROCESS_ZOMBIE) ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    process_fail_stop();
+  }
+
+  interrupt_push_disable();
+  hart_id = current_hart_id();
+  process = process_current_by_hart[hart_id];
+  if (process == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != hart_id ||
+      process->scheduler_context_ready == 0) {
+    process_fail_stop();
+  }
+
+  process->sleep_channel = sleep_channel;
+  process->running_hart = MINIRV_PROCESS_NO_HART;
+  process->state = next_state;
+  if (next_state == PROCESS_ZOMBIE) {
+    process->exit_status = exit_status;
+  }
+  process_current_by_hart[hart_id] =
+      (struct process *)0;
+  riscv_memory_fence();
+  interrupt_pop_restore();
+  return process;
+}
+
+void process_scheduler_complete_switch(
+    struct process *process)
+{
+  u32 hart_id;
+
+  require_initialized();
+  validate_process_pointer(process);
+  hart_id = current_hart_id();
+
+  if (spinlock_holding(&process->lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      process_current_by_hart[hart_id] !=
+          (struct process *)0 ||
+      process->state == PROCESS_RUNNING ||
+      process->running_hart !=
+          MINIRV_PROCESS_NO_HART) {
+    process_fail_stop();
+  }
+
+  spinlock_release(&process->lock);
 }

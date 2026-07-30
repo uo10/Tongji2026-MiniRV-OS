@@ -45,6 +45,18 @@ PROCESS_REAP_RUNNING_ELF := \
 	$(BUILD_DIR)/process-reap-running.elf
 PROCESS_INVALID_SLEEP_ELF := \
 	$(BUILD_DIR)/process-invalid-sleep.elf
+SCHEDULER_SMOKE_ELF := $(BUILD_DIR)/scheduler-smoke.elf
+SCHEDULER_NEGATIVE_ELF := $(BUILD_DIR)/scheduler-negative.elf
+SCHEDULER_UNINITIALIZED_ELF := \
+	$(BUILD_DIR)/scheduler-uninitialized.elf
+SCHEDULER_UNPREPARED_ELF := \
+	$(BUILD_DIR)/scheduler-unprepared.elf
+SCHEDULER_NO_CURRENT_ELF := \
+	$(BUILD_DIR)/scheduler-no-current.elf
+SCHEDULER_LOCKED_YIELD_ELF := \
+	$(BUILD_DIR)/scheduler-locked-yield.elf
+SCHEDULER_RETURNED_ENTRY_ELF := \
+	$(BUILD_DIR)/scheduler-returned-entry.elf
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -58,12 +70,13 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
-	test-interrupt test-trap test-syscall test-process
+	test-interrupt test-trap test-syscall test-process \
+	test-scheduler
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-interrupt \
-	test-trap test-syscall test-process
+	test-trap test-syscall test-process test-scheduler
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -161,6 +174,26 @@ test-process: $(PRODUCTION_ELF) $(PROCESS_SMOKE_ELF) \
 		-ReapRunningElf "$(PROCESS_REAP_RUNNING_ELF)" \
 		-InvalidSleepElf "$(PROCESS_INVALID_SLEEP_ELF)"
 
+test-scheduler: $(PRODUCTION_ELF) $(SCHEDULER_SMOKE_ELF) \
+		$(SCHEDULER_NEGATIVE_ELF) \
+		$(SCHEDULER_UNINITIALIZED_ELF) \
+		$(SCHEDULER_UNPREPARED_ELF) \
+		$(SCHEDULER_NO_CURRENT_ELF) \
+		$(SCHEDULER_LOCKED_YIELD_ELF) \
+		$(SCHEDULER_RETURNED_ENTRY_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/scheduler/tests/run_scheduler_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(SCHEDULER_SMOKE_ELF)" \
+		-NegativeElf "$(SCHEDULER_NEGATIVE_ELF)" \
+		-UninitializedElf "$(SCHEDULER_UNINITIALIZED_ELF)" \
+		-UnpreparedElf "$(SCHEDULER_UNPREPARED_ELF)" \
+		-NoCurrentElf "$(SCHEDULER_NO_CURRENT_ELF)" \
+		-LockedYieldElf "$(SCHEDULER_LOCKED_YIELD_ELF)" \
+		-ReturnedEntryElf "$(SCHEDULER_RETURNED_ENTRY_ELF)"
+
 $(BUILD_DIR):
 	$(POWERSHELL) -NoProfile -Command \
 		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
@@ -175,6 +208,7 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h \
 		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
 		../kernel/include/api/core/syscall.h \
 		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
@@ -231,6 +265,7 @@ $(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
 
 $(BUILD_DIR)/process.o: ../kernel/core/process/process.c \
 		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/context.h \
 		include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/sync/sync_internal.h \
@@ -238,6 +273,22 @@ $(BUILD_DIR)/process.o: ../kernel/core/process/process.c \
 		../kernel/include/api/core/process.h \
 		../kernel/include/base/constants.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/scheduler.o: ../kernel/core/scheduler/scheduler.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/scheduler/context.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		include/boot_config.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/scheduler_context.o: \
+		../kernel/core/scheduler/context_switch.S \
+		../kernel/core/scheduler/context.h | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/boot_smoke.o: tests/boot_smoke.c include/boot_config.h \
 		include/linker_symbols.h \
@@ -473,11 +524,103 @@ $(BUILD_DIR)/process_invalid_sleep.o: \
 	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
 		-DMINIRV_PROCESS_TEST_INVALID_SLEEP -c $< -o $@
 
+$(BUILD_DIR)/scheduler_test_context_probe.o: \
+		../kernel/core/scheduler/tests/context_probe.S \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/scheduler_smoke.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/scheduler_negative.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/scheduler_uninitialized.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_UNINITIALIZED -c $< -o $@
+
+$(BUILD_DIR)/scheduler_unprepared.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_UNPREPARED -c $< -o $@
+
+$(BUILD_DIR)/scheduler_no_current.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_NO_CURRENT -c $< -o $@
+
+$(BUILD_DIR)/scheduler_locked_yield.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_LOCKED_YIELD -c $< -o $@
+
+$(BUILD_DIR)/scheduler_returned_entry.o: \
+		../kernel/core/scheduler/tests/scheduler_smoke.c \
+		../kernel/core/scheduler/tests/scheduler_test.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SCHEDULER_TEST_HARTS=4 \
+		-DMINIRV_SCHEDULER_TEST_RETURNED_ENTRY -c $< -o $@
+
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
 		$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
@@ -485,7 +628,8 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
 		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o \
-		$(BUILD_DIR)/process.o -o $@
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o -o $@
 
 $(SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/boot_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
@@ -733,3 +877,108 @@ $(PROCESS_INVALID_SLEEP_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/process.o \
 		$(BUILD_DIR)/process_invalid_sleep.o -o $@
+
+$(SCHEDULER_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_smoke.o -o $@
+
+$(SCHEDULER_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_negative.o -o $@
+
+$(SCHEDULER_UNINITIALIZED_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_uninitialized.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_uninitialized.o -o $@
+
+$(SCHEDULER_UNPREPARED_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_unprepared.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_unprepared.o -o $@
+
+$(SCHEDULER_NO_CURRENT_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_no_current.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_no_current.o -o $@
+
+$(SCHEDULER_LOCKED_YIELD_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_locked_yield.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_locked_yield.o -o $@
+
+$(SCHEDULER_RETURNED_ENTRY_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_returned_entry.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/scheduler_test_context_probe.o \
+		$(BUILD_DIR)/scheduler_returned_entry.o -o $@

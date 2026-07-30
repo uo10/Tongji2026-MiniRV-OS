@@ -29,6 +29,8 @@ SECTIONS
     KEEP(*(.text.trap.vector))
     KEEP(*(.text.syscall.public))
     KEEP(*(.text.process.public))
+    KEEP(*(.text.scheduler.public))
+    KEEP(*(.text.scheduler.context))
     *(.text .text.*)
     __text_end = .;
   } > ram :text
