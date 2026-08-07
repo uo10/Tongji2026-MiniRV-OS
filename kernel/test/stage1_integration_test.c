@@ -11,6 +11,7 @@
 #include "../io/filesystem/namespace_internal.h"
 #include "../io/filesystem/path_internal.h"
 #include "../io/filesystem/superblock_internal.h"
+#include "../io/process_io/process_io_internal.h"
 #include "../io/uart/uart_internal.h"
 #include "../../user/include/file.h"
 
@@ -701,6 +702,104 @@ static void test_file_objects(void)
     test_pass("file_objects");
 }
 
+static void test_process_io_context(void)
+{
+    struct process_io *parent;
+    struct process_io *child;
+    struct minirv_inode *root;
+    struct minirv_inode *cwd;
+    struct minirv_inode *child_cwd;
+    struct vfs_file *reader;
+    struct vfs_file *writer;
+    struct vfs_file *file;
+    file_descriptor_t descriptors[2];
+    file_descriptor_t duplicate;
+    char data[4];
+
+    test_puts("[TEST] process I/O context\n");
+    parent = process_io_create();
+    if (parent == 0)
+    {
+        test_fail("process_io_create");
+    }
+    file = process_io_acquire_file(parent, 0);
+    if (file == 0)
+    {
+        test_fail("process_io_create");
+    }
+    vfs_file_close(file);
+    file = process_io_acquire_file(parent, 1);
+    if (file == 0)
+    {
+        test_fail("process_io_create");
+    }
+    vfs_file_close(file);
+    file = process_io_acquire_file(parent, 2);
+    if (file == 0)
+    {
+        test_fail("process_io_create");
+    }
+    vfs_file_close(file);
+    test_pass("process_io_create");
+
+    duplicate = process_io_duplicate_file(parent, 1);
+    if (duplicate != 3 || process_io_close_file(parent, duplicate) != MINIRV_OK)
+    {
+        test_fail("process_io_dup");
+    }
+    test_pass("process_io_dup");
+
+    if (
+        vfs_file_create_pipe(&reader, &writer) != MINIRV_OK ||
+        process_io_install_pair(parent, reader, writer, descriptors) !=
+            MINIRV_OK ||
+        descriptors[0] != 3 || descriptors[1] != 4)
+    {
+        test_fail("process_io_pipe");
+    }
+    reader = process_io_acquire_file(parent, descriptors[0]);
+    writer = process_io_acquire_file(parent, descriptors[1]);
+    if (
+        reader == 0 || writer == 0 ||
+        vfs_file_write(writer, "ctx", 3U) != 3 ||
+        vfs_file_read(reader, data, 3U) != 3 ||
+        data[0] != 'c' || data[1] != 't' || data[2] != 'x')
+    {
+        test_fail("process_io_pipe");
+    }
+    vfs_file_close(writer);
+    vfs_file_close(reader);
+    test_pass("process_io_pipe");
+
+    if (
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK ||
+        namespace_mkdir(root, "/cwd", 4U) != MINIRV_OK ||
+        namespace_resolve_directory(root, "/cwd", 4U, &cwd) != MINIRV_OK ||
+        process_io_replace_cwd(parent, cwd) != MINIRV_OK)
+    {
+        test_fail("process_io_cwd");
+    }
+    child = process_io_clone(parent);
+    if (
+        child == 0 ||
+        process_io_acquire_cwd(child, &child_cwd) != MINIRV_OK ||
+        child_cwd->number != cwd->number)
+    {
+        test_fail("process_io_clone");
+    }
+    (void)inode_put(child_cwd);
+    process_io_destroy(child);
+    process_io_destroy(parent);
+    if (
+        namespace_unlink(root, "/cwd", 4U) != MINIRV_OK ||
+        inode_put(root) != MINIRV_OK)
+    {
+        test_fail("process_io_cwd");
+    }
+    test_pass("process_io_clone");
+    test_pass("process_io_context");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -776,6 +875,7 @@ void run_standard_tests(void)
     test_directory_entries();
     test_path_resolution();
     test_file_objects();
+    test_process_io_context();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();

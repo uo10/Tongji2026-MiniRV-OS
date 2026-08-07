@@ -114,11 +114,22 @@ NAMESPACE_HEADERS := filesystem/namespace_internal.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 NAMESPACE_OBJECT := $(BUILD_DIR)/namespace.o
 
-.PHONY: all storage block-device buffer-cache superblock bitmap inode directory path file-objects clean
+PROCESS_IO_SOURCE := process_io/process_io.c
+PROCESS_IO_HEADERS := process_io/process_io_internal.h \
+	filesystem/file_internal.h \
+	filesystem/inode_internal.h \
+	$(ROOT_DIR)/kernel/kernel_build_helper.h \
+	$(ROOT_DIR)/kernel/include/api/core/memory.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
+	$(ROOT_DIR)/kernel/include/api/io/process_io.h \
+	$(ROOT_DIR)/kernel/include/base/error.h
+PROCESS_IO_OBJECT := $(BUILD_DIR)/process_io.o
+
+.PHONY: all storage block-device buffer-cache superblock bitmap inode directory path file-objects process-io clean
 
 all: storage
 
-storage: block-device buffer-cache superblock bitmap inode directory path file-objects
+storage: block-device buffer-cache superblock bitmap inode directory path file-objects process-io
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
@@ -136,6 +147,8 @@ directory: $(DIRECTORY_OBJECT)
 path: $(PATH_OBJECT)
 
 file-objects: $(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT)
+
+process-io: $(PROCESS_IO_OBJECT)
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -170,7 +183,10 @@ $(FILE_OBJECT): $(FILE_SOURCE) $(FILE_HEADERS) | $(BUILD_DIR)
 $(NAMESPACE_OBJECT): $(NAMESPACE_SOURCE) $(NAMESPACE_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
+$(PROCESS_IO_OBJECT): $(PROCESS_IO_SOURCE) $(PROCESS_IO_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
 clean:
 	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT) \
 		$(BITMAP_OBJECT) $(INODE_OBJECT) $(DIRECTORY_OBJECT) $(PATH_OBJECT) \
-		$(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT)
+		$(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT) $(PROCESS_IO_OBJECT)

@@ -31,6 +31,10 @@ void process_sleep(void *channel, struct spinlock *lock);
 void process_wakeup(void *channel);
 struct address_space *process_current_address_space(void);
 
+/* ---- page allocator stubs ---- */
+void *page_alloc(void);
+void page_free(void *page);
+
 /* ---- usercopy stubs (poll 测试路径不调用) ---- */
 i32 copy_to_user(struct address_space *space, vaddr_t user_dst,
                  const void *kernel_src, usize length);

@@ -14,6 +14,24 @@
 
 #include "kernel_stubs.h"
 
+#define TEST_PAGE_COUNT 8U
+#define TEST_PAGE_SIZE 4096U
+
+static _Alignas(TEST_PAGE_SIZE) u8 test_pages[TEST_PAGE_COUNT][TEST_PAGE_SIZE];
+static u8 test_page_used[TEST_PAGE_COUNT];
+
+static void stub_zero(void *destination, usize length)
+{
+    u8 *bytes;
+    usize index;
+
+    bytes = (u8 *)destination;
+    for (index = 0U; index < length; index++)
+    {
+        bytes[index] = 0U;
+    }
+}
+
 /* ---- spinlock ---- */
 
 void spinlock_init(struct spinlock *lock, const char *name)
@@ -83,6 +101,36 @@ struct address_space *process_current_address_space(void)
 {
     /* 返回非 NULL，避免 console_read/write 提前返回 -EFAULT */
     return (struct address_space *)1;
+}
+
+void *page_alloc(void)
+{
+    u32 index;
+
+    for (index = 0U; index < TEST_PAGE_COUNT; index++)
+    {
+        if (test_page_used[index] == 0U)
+        {
+            test_page_used[index] = 1U;
+            stub_zero(test_pages[index], TEST_PAGE_SIZE);
+            return test_pages[index];
+        }
+    }
+    return 0;
+}
+
+void page_free(void *page)
+{
+    u32 index;
+
+    for (index = 0U; index < TEST_PAGE_COUNT; index++)
+    {
+        if (page == test_pages[index])
+        {
+            test_page_used[index] = 0U;
+            return;
+        }
+    }
 }
 
 /* ---- usercopy ---- */
