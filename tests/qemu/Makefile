@@ -79,7 +79,7 @@ test-block-device: block-image $(BLOCK_TEST_KERNEL_ELF)
 		--timeout 10
 
 block-image:
-	$(MAKE) -C ../.. fs-image
+	$(MAKE) -C ../.. fs-image-empty
 
 # ---- 链接测试内核 ----
 $(TEST_KERNEL_ELF): $(TEST_OBJS)

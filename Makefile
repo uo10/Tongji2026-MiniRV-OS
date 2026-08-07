@@ -36,7 +36,7 @@ qemu:
 
 # ---- 用户运行时与程序 ----
 
-.PHONY: user test-user-runtime test-user-shell-parser
+.PHONY: user test-user-runtime test-user-shell-parser test-user-artifacts
 
 user:
 	$(MAKE) -C user programs
@@ -46,6 +46,10 @@ test-user-runtime:
 
 test-user-shell-parser:
 	$(MAKE) -C tests/host user-shell-parser
+
+test-user-artifacts: fs-image
+	python3 tests/acceptance/verify_user_artifacts.py \
+		--image fs.img --user-dir build/user
 
 # ---- Host 单元测试（转发到 tests/host/） ----
 
