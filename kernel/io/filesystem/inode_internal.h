@@ -41,6 +41,9 @@ i32 inode_get(
 
 i32 inode_duplicate(struct minirv_inode *inode);
 i32 inode_put(struct minirv_inode *inode);
+i32 inode_reference_count_is(
+    struct minirv_inode *inode,
+    u32 expected);
 
 i32 inode_allocate(
     u16 type,

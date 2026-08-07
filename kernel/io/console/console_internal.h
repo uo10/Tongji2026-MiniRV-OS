@@ -53,6 +53,10 @@ usize console_read_kernel(u8 *buf, usize len);
  */
 isize console_try_read_kernel(u8 *buffer, usize length);
 
+/* 文件对象层使用的阻塞内核缓冲区接口。 */
+isize console_read_kernel_blocking(void *buffer, usize length);
+isize console_write_kernel(const void *buffer, usize length);
+
 #ifdef MINIRV_TEST
 /*
  * 测试辅助：只读访问控制台状态，用于验证内部状态。

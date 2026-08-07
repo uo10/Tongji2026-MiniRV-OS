@@ -60,7 +60,21 @@ PATH_OBJS := mocks/mock_spinlock.o \
 	         ../../build/host/path.o \
 	         test_path.o
 
-.PHONY: all console uart usercopy buffer-cache bitmap inode directory path mkfs io clean
+FILE_OBJECT_OBJS := $(MOCK_OBJS) \
+	$(PROD_OBJS) \
+	mocks/mock_block_device.o \
+	mocks/mock_superblock.o \
+	../../build/host/buffer_cache.o \
+	../../build/host/bitmap.o \
+	../../build/host/inode.o \
+	../../build/host/directory.o \
+	../../build/host/path.o \
+	../../build/host/pipe.o \
+	../../build/host/file.o \
+	../../build/host/namespace.o \
+	test_file.o
+
+.PHONY: all console uart usercopy buffer-cache bitmap inode directory path file-objects mkfs io clean
 
 all: io
 
@@ -96,11 +110,15 @@ path: $(PATH_OBJS)
 	$(CC) $(CFLAGS_TEST) -o test-path $^
 	./test-path
 
+file-objects: $(FILE_OBJECT_OBJS)
+	$(CC) $(CFLAGS_TEST) -o test-file-objects $^
+	./test-file-objects
+
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
 	./test-mkfs ../../build/mkfs
 
-io: console uart usercopy buffer-cache bitmap inode directory path
+io: console uart usercopy buffer-cache bitmap inode directory path file-objects
 	@echo "=== All I/O tests passed ==="
 
 # ---- 生产代码以测试模式编译 ----
@@ -149,6 +167,24 @@ io: console uart usercopy buffer-cache bitmap inode directory path
 	mkdir -p ../../build/host
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+../../build/host/pipe.o: ../../kernel/io/filesystem/pipe.c \
+		../../kernel/io/filesystem/pipe_internal.h mocks/mock_spinlock.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
+../../build/host/file.o: ../../kernel/io/filesystem/file.c \
+		../../kernel/io/filesystem/file_internal.h \
+		../../kernel/io/filesystem/namespace_internal.h \
+		../../kernel/io/filesystem/pipe_internal.h mocks/mock_spinlock.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
+../../build/host/namespace.o: ../../kernel/io/filesystem/namespace.c \
+		../../kernel/io/filesystem/namespace_internal.h \
+		../../kernel/io/filesystem/file_internal.h mocks/mock_spinlock.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 ../../build/mkfs:
 	$(MAKE) -C ../.. mkfs
 
@@ -180,6 +216,10 @@ test_path.o: test_path.c test_utils.h mocks/mock_block_device.h \
 		mocks/mock_superblock.h
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+test_file.o: test_file.c test_utils.h mocks/mock_block_device.h \
+		mocks/mock_superblock.h mocks/mock_uart_mmio.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 test_%.o: test_%.c test_utils.h
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
@@ -187,11 +227,13 @@ test_%.o: test_%.c test_utils.h
 
 clean:
 	rm -f test-console test-uart test-usercopy test-buffer-cache test-bitmap \
-		test-inode test-directory test-path test-mkfs
+		test-inode test-directory test-path test-file-objects test-mkfs
 	rm -f $(MOCK_OBJS) mocks/mock_block_device.o mocks/mock_superblock.o \
 		$(PROD_OBJS) ../../build/host/buffer_cache.o \
 		../../build/host/bitmap.o ../../build/host/inode.o \
 		../../build/host/directory.o ../../build/host/path.o \
+		../../build/host/pipe.o ../../build/host/file.o \
+		../../build/host/namespace.o \
 		test_console.o test_uart.o \
 		test_usercopy.o test_buffer_cache.o test_bitmap.o test_mkfs.o
-	rm -f test_inode.o test_directory.o test_path.o
+	rm -f test_inode.o test_directory.o test_path.o test_file.o

@@ -137,7 +137,11 @@ static i32 directory_validate_locked(
     const struct minirv_inode *directory)
 {
     if (
-        directory->type != MINIRV_INODE_DIRECTORY ||
+        directory->type != MINIRV_INODE_DIRECTORY)
+    {
+        return MINIRV_ENOTDIR;
+    }
+    if (
         directory->size % sizeof(struct minirv_dir_entry) != 0U ||
         (u64)directory->size > MINIRV_FS_MAX_FILE_SIZE)
     {

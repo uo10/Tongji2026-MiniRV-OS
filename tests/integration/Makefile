@@ -37,7 +37,10 @@ COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/bitmap.o \
 	$(BUILD_DIR)/inode.o \
 	$(BUILD_DIR)/directory.o \
-	$(BUILD_DIR)/path.o
+	$(BUILD_DIR)/path.o \
+	$(BUILD_DIR)/pipe.o \
+	$(BUILD_DIR)/file.o \
+	$(BUILD_DIR)/namespace.o
 
 .PHONY: test qemu-test test-stage1 test-init test-cache test-bitmap \
 	test-persistence test-errors test-exhaustion images clean
@@ -145,6 +148,18 @@ $(BUILD_DIR)/directory.o: $(ROOT_DIR)/kernel/io/filesystem/directory.c \
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/path.o: $(ROOT_DIR)/kernel/io/filesystem/path.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/pipe.o: $(ROOT_DIR)/kernel/io/filesystem/pipe.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/file.o: $(ROOT_DIR)/kernel/io/filesystem/file.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/namespace.o: $(ROOT_DIR)/kernel/io/filesystem/namespace.c \
 		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 

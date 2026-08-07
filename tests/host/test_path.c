@@ -218,10 +218,10 @@ static void test_trailing_slash(void)
     ASSERT_TRUE(found == beta);
     ASSERT_EQ(MINIRV_OK, inode_put(found));
     ASSERT_EQ(
-        MINIRV_EINVAL,
+        MINIRV_ENOTDIR,
         path_resolve(0, "/alpha/beta/file/", 17U, &found));
     ASSERT_EQ(
-        MINIRV_EINVAL,
+        MINIRV_ENOTDIR,
         path_resolve(file, "./", 2U, &found));
 
     release_tree(root, alpha, beta, file);
@@ -332,17 +332,17 @@ static void test_invalid_and_missing_paths(void)
         MINIRV_EINVAL,
         path_resolve(root, embedded_zero, sizeof(embedded_zero), &found));
     ASSERT_EQ(
-        MINIRV_EINVAL,
+        MINIRV_ENAMETOOLONG,
         path_resolve(root, long_component, sizeof(long_component), &found));
     ASSERT_EQ(
-        MINIRV_EINVAL,
+        MINIRV_ENAMETOOLONG,
         path_resolve(root, too_long, sizeof(too_long), &found));
     ASSERT_EQ(MINIRV_EINVAL, path_resolve(0, "alpha", 5U, &found));
     ASSERT_EQ(
         MINIRV_ENOENT,
         path_resolve(0, "/alpha/missing", 14U, &found));
     ASSERT_EQ(
-        MINIRV_EINVAL,
+        MINIRV_ENOTDIR,
         path_resolve(0, "/alpha/beta/file/child", 22U, &found));
 
     release_tree(root, alpha, beta, file);

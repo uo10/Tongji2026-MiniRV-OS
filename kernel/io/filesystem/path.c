@@ -29,7 +29,9 @@ static i32 path_validate(
         path_length == 0U ||
         path_length >= MINIRV_MAX_PATH_LENGTH)
     {
-        return MINIRV_EINVAL;
+        return path_length >= MINIRV_MAX_PATH_LENGTH
+            ? MINIRV_ENAMETOOLONG
+            : MINIRV_EINVAL;
     }
 
     for (index = 0U; index < path_length; index++)
@@ -55,7 +57,7 @@ static i32 path_require_directory(struct minirv_inode *inode)
     if (inode->type != MINIRV_INODE_DIRECTORY)
     {
         inode_unlock(inode);
-        return MINIRV_EINVAL;
+        return MINIRV_ENOTDIR;
     }
     inode_unlock(inode);
     return MINIRV_OK;
@@ -143,7 +145,7 @@ i32 path_resolve(
         if (component_length > MINIRV_FS_NAME_MAX)
         {
             (void)inode_put(current);
-            return MINIRV_EINVAL;
+            return MINIRV_ENAMETOOLONG;
         }
 
         status = directory_lookup(

@@ -346,6 +346,22 @@ i32 inode_duplicate(struct minirv_inode *inode)
     return MINIRV_OK;
 }
 
+i32 inode_reference_count_is(
+    struct minirv_inode *inode,
+    u32 expected)
+{
+    i32 matches;
+
+    if (inode_pointer_is_valid(inode) == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    spinlock_acquire(&inode_cache.lock);
+    matches = inode->reference_count == expected;
+    spinlock_release(&inode_cache.lock);
+    return matches;
+}
+
 i32 inode_put(struct minirv_inode *inode)
 {
     if (inode_pointer_is_valid(inode) == 0)

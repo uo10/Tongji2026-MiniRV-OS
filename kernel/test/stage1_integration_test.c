@@ -6,10 +6,13 @@
 #include "../io/console/console_internal.h"
 #include "../io/filesystem/bitmap_internal.h"
 #include "../io/filesystem/directory_internal.h"
+#include "../io/filesystem/file_internal.h"
 #include "../io/filesystem/inode_internal.h"
+#include "../io/filesystem/namespace_internal.h"
 #include "../io/filesystem/path_internal.h"
 #include "../io/filesystem/superblock_internal.h"
 #include "../io/uart/uart_internal.h"
+#include "../../user/include/file.h"
 
 static void test_puts(const char *text)
 {
@@ -508,7 +511,7 @@ static void test_path_resolution(void)
 
     if (
         path_resolve(0, "/alpha/beta/file/", 17U, &found) !=
-            MINIRV_EINVAL ||
+            MINIRV_ENOTDIR ||
         path_resolve(0, "/alpha/beta/", 12U, &found) != MINIRV_OK ||
         found->number != beta->number)
     {
@@ -588,6 +591,116 @@ static void test_path_resolution(void)
     test_pass("path_resolution");
 }
 
+static void test_file_objects(void)
+{
+    static const char payload[] = "qemu-file-object";
+    struct minirv_inode *root;
+    struct minirv_inode *directory;
+    struct vfs_file *file;
+    struct vfs_file *opened;
+    struct vfs_file *reader;
+    struct vfs_file *writer;
+    struct minirv_file_stat status_buffer;
+    char data[sizeof(payload)];
+    usize index;
+
+    test_puts("[TEST] file objects and namespace\n");
+    if (
+        vfs_file_system_init() != MINIRV_OK ||
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK ||
+        namespace_create(root, "/iofile", 7U, &file) != MINIRV_OK ||
+        vfs_file_write(file, payload, sizeof(payload) - 1U) !=
+            (isize)(sizeof(payload) - 1U) ||
+        vfs_file_stat(file, &status_buffer) != MINIRV_OK ||
+        status_buffer.type != MINIRV_USER_FILE_REGULAR ||
+        status_buffer.size != sizeof(payload) - 1U)
+    {
+        test_fail("file_object_write");
+    }
+    test_pass("file_object_write");
+
+    if (namespace_unlink(root, "/iofile", 7U) != MINIRV_EBUSY)
+    {
+        test_fail("file_object_busy");
+    }
+    vfs_file_close(file);
+
+    if (
+        inode_put(root) != MINIRV_OK ||
+        buffer_cache_flush() != MINIRV_OK ||
+        buffer_cache_system_init() != MINIRV_OK ||
+        filesystem_init_early() != MINIRV_OK ||
+        filesystem_init_late() != MINIRV_OK ||
+        vfs_file_system_init() != MINIRV_OK ||
+        inode_get(MINIRV_FS_ROOT_INODE, &root) != MINIRV_OK)
+    {
+        test_fail("file_object_persistence");
+    }
+
+    if (
+        vfs_open_kernel("/iofile", &opened) != MINIRV_OK ||
+        vfs_read_at(opened, data, sizeof(payload) - 1U, 0U) !=
+            (isize)(sizeof(payload) - 1U))
+    {
+        test_fail("file_object_read_at");
+    }
+    for (index = 0U; index < sizeof(payload) - 1U; index++)
+    {
+        if (data[index] != payload[index])
+        {
+            test_fail("file_object_read_at");
+        }
+    }
+    vfs_close_kernel(opened);
+    test_pass("file_object_persistence");
+
+    if (
+        namespace_mkdir(root, "/iodir", 6U) != MINIRV_OK ||
+        namespace_resolve_directory(
+            root, "/iodir", 6U, &directory) != MINIRV_OK ||
+        namespace_create(directory, "child", 5U, &file) != MINIRV_OK)
+    {
+        test_fail("namespace_directory");
+    }
+    vfs_file_close(file);
+    if (
+        namespace_unlink(root, "/iodir", 6U) != MINIRV_ENOTEMPTY ||
+        namespace_unlink(directory, "child", 5U) != MINIRV_OK ||
+        namespace_unlink(root, "/iodir", 6U) != MINIRV_EBUSY ||
+        inode_put(directory) != MINIRV_OK ||
+        namespace_unlink(root, "/iodir/", 7U) != MINIRV_OK)
+    {
+        test_fail("namespace_directory");
+    }
+    test_pass("namespace_directory");
+
+    if (
+        vfs_file_create_pipe(&reader, &writer) != MINIRV_OK ||
+        vfs_file_write(writer, "pipe", 4U) != 4 ||
+        vfs_file_read(reader, data, 4U) != 4 ||
+        data[0] != 'p' || data[1] != 'i' ||
+        data[2] != 'p' || data[3] != 'e')
+    {
+        test_fail("pipe_object");
+    }
+    vfs_file_close(writer);
+    if (vfs_file_read(reader, data, 1U) != 0)
+    {
+        test_fail("pipe_object");
+    }
+    vfs_file_close(reader);
+    test_pass("pipe_object");
+
+    if (
+        namespace_unlink(root, "/iofile", 7U) != MINIRV_OK ||
+        inode_put(root) != MINIRV_OK ||
+        buffer_cache_flush() != MINIRV_OK)
+    {
+        test_fail("file_object_cleanup");
+    }
+    test_pass("file_objects");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -662,6 +775,7 @@ void run_standard_tests(void)
     test_inode_data();
     test_directory_entries();
     test_path_resolution();
+    test_file_objects();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();

@@ -316,7 +316,7 @@ static void test_invalid_operations(void)
     ASSERT_EQ(MINIRV_EINVAL, directory_insert(root, "..", 2U, file));
     ASSERT_EQ(MINIRV_EINVAL, directory_remove(root, ".", 1U, &found));
     ASSERT_EQ(MINIRV_EINVAL, directory_remove(root, "..", 2U, &found));
-    ASSERT_EQ(MINIRV_EINVAL, directory_lookup(file, "x", 1U, &found));
+    ASSERT_EQ(MINIRV_ENOTDIR, directory_lookup(file, "x", 1U, &found));
 
     ASSERT_EQ(MINIRV_OK, inode_lock(root));
     original_size = root->size;

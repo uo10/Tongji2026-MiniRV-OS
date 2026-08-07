@@ -153,6 +153,57 @@ isize console_try_read_kernel(u8 *buffer, usize length)
     return (isize)n;
 }
 
+isize console_read_kernel_blocking(void *buffer, usize length)
+{
+    u8 *output;
+    usize copied;
+
+    if (buffer == 0 && length != 0U) {
+        return MINIRV_EINVAL;
+    }
+    if (length == 0U) {
+        return 0;
+    }
+
+    output = (u8 *)buffer;
+    copied = 0U;
+    spinlock_acquire(&console.lock);
+    while (copied < length) {
+        u8 character;
+
+        while (console.read_index == console.write_index) {
+            process_sleep(&console_read_channel, &console.lock);
+        }
+        character = console.input[
+            console.read_index % MINIRV_CONSOLE_INPUT_SIZE
+        ];
+        console.read_index++;
+        output[copied] = character;
+        copied++;
+        if (character == '\n') {
+            break;
+        }
+    }
+    spinlock_release(&console.lock);
+    return (isize)copied;
+}
+
+isize console_write_kernel(const void *buffer, usize length)
+{
+    const u8 *input;
+    usize index;
+
+    if (buffer == 0 && length != 0U) {
+        return MINIRV_EINVAL;
+    }
+
+    input = (const u8 *)buffer;
+    for (index = 0U; index < length; index++) {
+        uart_put_char(input[index]);
+    }
+    return (isize)length;
+}
+
 isize console_read(vaddr_t user_destination, usize length)
 {
     struct address_space *space;
