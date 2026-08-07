@@ -12,8 +12,16 @@ enum minirv_error {
   MINIRV_ENOSPC   = -7,
   MINIRV_EEXIST   = -8,
   MINIRV_ENOSYS   = -9,
-  MINIRV_EAGAIN   = -10
+  MINIRV_EAGAIN   = -10,
+  MINIRV_EBADF    = -11,
+  MINIRV_EMFILE   = -12,
+  MINIRV_ENFILE   = -13,
+  MINIRV_ENOTDIR  = -14,
+  MINIRV_EISDIR   = -15,
+  MINIRV_ENOTEMPTY = -16,
+  MINIRV_EPIPE    = -17,
+  MINIRV_EACCES   = -18,
+  MINIRV_ENAMETOOLONG = -19
 };
 
 #endif
-

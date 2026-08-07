@@ -29,12 +29,15 @@ B：filesystem_init_early
         ↓
 B：file_syscalls_register
         ↓
+B：在首个可睡眠上下文调用 filesystem_init_late
+        ↓
 A：process_create_first_user
         ↓
 A：scheduler_run
 ```
 
-`filesystem_init_late` 在第一个可睡眠的进程上下文中调用。
+`filesystem_init_late` 必须在第一次 `process_io_create` 和
+`vfs_open_kernel` 之前，于首个可睡眠内核上下文中调用。
 
 ## fork
 
@@ -112,3 +115,15 @@ A：替换进程地址空间
 
 A 负责 ELF、地址空间和进程替换；B 只负责从文件系统读取数据。
 
+传给 `vfs_open_kernel` 的路径必须是绝对路径。该接口只打开普通文件，
+`vfs_read_at` 不修改文件对象的顺序读写偏移。
+
+## 文件系统调用 ABI
+
+- `open(path, flags)` 只打开已有对象，flags 由 `user/include/file.h` 定义。
+- `create(path)` 创建或截断普通文件并返回可读写描述符。
+- `unlink(path)` 删除普通文件或空目录；打开文件和 cwd 返回 `MINIRV_EBUSY`。
+- `mkdir(path)` 创建目录，`chdir(path)` 替换当前进程 cwd。
+- `dup(fd)` 与 fork 一样共享打开文件对象及顺序偏移。
+- `pipe(fds)` 向用户数组写回读端和写端描述符。
+- `fstat(fd, stat)` 写回固定 32 字节的 `struct minirv_file_stat`。

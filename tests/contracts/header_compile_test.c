@@ -19,6 +19,7 @@
 #include "../../kernel/io/filesystem/fs_format.h"
 
 #include "../../user/include/syscall_ids.h"
+#include "../../user/include/file.h"
 #include "../../user/include/process_info.h"
 #include "../../user/include/system_info.h"
 
