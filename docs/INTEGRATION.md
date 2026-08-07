@@ -118,6 +118,19 @@ A 负责 ELF、地址空间和进程替换；B 只负责从文件系统读取数
 传给 `vfs_open_kernel` 的路径必须是绝对路径。该接口只打开普通文件，
 `vfs_read_at` 不修改文件对象的顺序读写偏移。
 
+## 用户程序入口与系统调用约定
+
+- 用户 ELF 为 RISC-V 64 位小端静态 ELF，推荐加载基址为 `0x10000`。
+- `_start` 是 ELF 入口；进入时 `a0=argc`、`a1=argv`，`sp` 按 16 字节对齐。
+- `argv[argc]` 必须为空指针，参数数量不得超过
+  `MINIRV_USER_MAX_ARGUMENTS`。
+- 用户态发起系统调用时，`a7` 保存系统调用号，`a0-a5` 保存最多六个参数，
+  返回值从 `a0` 取得。
+- `fork` 在父进程返回子 PID、在子进程返回 0；成功的 `exec` 和 `exit`
+  不返回；`wait` 返回被回收的子进程 PID并写回退出状态。
+- 首个用户进程加载 `/init`。A 负责 ELF 段、BSS、用户栈和地址空间替换；
+  B 负责构建 ELF 并将其写入文件系统镜像。
+
 ## 文件系统调用 ABI
 
 - `open(path, flags)` 只打开已有对象，flags 由 `user/include/file.h` 定义。

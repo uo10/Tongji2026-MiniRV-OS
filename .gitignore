@@ -20,3 +20,5 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Local development journal (never commit)
+LOG.md

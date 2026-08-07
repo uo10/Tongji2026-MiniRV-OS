@@ -49,3 +49,12 @@
 - `docs/LOCKING.md`
 - `Makefile`
 - `AGENTS.md`
+
+## 用户程序映像
+
+- B 的构建系统拥有用户 ELF 构建产物，产物只写入 `build/user/`。
+- mkfs 只读取用户 ELF 并复制其字节，不解释或修改 ELF 内容。
+- A 的 `exec` 通过 `vfs_open_kernel/vfs_read_at/vfs_close_kernel` 临时读取 ELF；
+  A 不长期持有 `vfs_file`，B 不持有用户地址空间。
+- 用户 `argv` 字符串和指针数组由 A 复制到新地址空间；成功替换地址空间后，
+  旧用户指针全部失效。

@@ -22,6 +22,8 @@
 #include "../../user/include/file.h"
 #include "../../user/include/process_info.h"
 #include "../../user/include/system_info.h"
+#include "../../user/include/limits.h"
+#include "../../user/include/runtime.h"
 
 int main(void)
 {
