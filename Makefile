@@ -34,6 +34,19 @@ kernel:
 qemu:
 	@echo "qemu requires Member A's boot/ and kernel/core/"
 
+# ---- 用户运行时与程序 ----
+
+.PHONY: user test-user-runtime test-user-shell-parser
+
+user:
+	$(MAKE) -C user programs
+
+test-user-runtime:
+	$(MAKE) -C tests/host user-runtime
+
+test-user-shell-parser:
+	$(MAKE) -C tests/host user-shell-parser
+
 # ---- Host 单元测试（转发到 tests/host/） ----
 
 .PHONY: test-console test-uart test-usercopy test-buffer-cache test-bitmap test-io
@@ -107,6 +120,7 @@ test-all: check-contracts test-io test-mkfs
 .PHONY: clean clean-test
 
 clean:
+	$(MAKE) -C user clean
 	$(MAKE) -C kernel/io clean
 	$(MAKE) -C tests/host clean
 	$(MAKE) -C tests/qemu clean
@@ -122,13 +136,25 @@ clean-test:
 
 # ---- mkfs 与文件系统镜像（转发到 mkfs/） ----
 
-.PHONY: mkfs fs-image test-mkfs
+.PHONY: mkfs fs-image fs-image-empty test-mkfs
+
+USER_FS_FILES := \
+	/init=../build/user/init.elf \
+	/sh=../build/user/sh.elf \
+	/echo=../build/user/echo.elf \
+	/cat=../build/user/cat.elf \
+	/mkdir=../build/user/mkdir.elf \
+	/rm=../build/user/rm.elf
 
 mkfs:
 	$(MAKE) -C mkfs all
 
-fs-image:
-	$(MAKE) -C mkfs fs-image
+fs-image: user
+	$(MAKE) -C mkfs fs-image FS_FILES="$(USER_FS_FILES)"
+
+# 文件系统底层测试使用无预装程序的确定性空镜像。
+fs-image-empty:
+	$(MAKE) -C mkfs fs-image FS_FILES=
 
 test-mkfs: mkfs
 	$(MAKE) -C tests/host mkfs

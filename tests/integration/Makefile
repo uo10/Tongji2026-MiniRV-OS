@@ -81,7 +81,7 @@ test-persistence: images $(PERSISTENCE_ELF)
 		--timeout 15
 
 images:
-	$(MAKE) -C $(ROOT_DIR) fs-image >/dev/null
+	$(MAKE) -C $(ROOT_DIR) fs-image-empty >/dev/null
 
 $(SMALL_IMAGE): $(MKFS) | $(BUILD_DIR)
 	$(MKFS) $@ 32

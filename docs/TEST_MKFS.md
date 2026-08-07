@@ -1,7 +1,8 @@
 # mkfs 与文件系统磁盘格式测试
 
 本文说明 MiniRV-OS 第一版磁盘格式、mkfs 构建方式和 Host 端验证范围。
-当前格式版本为 1，磁盘中的多字节整数使用小端编码。
+当前格式版本为 1，磁盘中的多字节整数使用小端编码。默认 `make fs-image`
+会构建并安装用户程序；底层文件系统测试使用 `make fs-image-empty`。
 
 ## 1. 文件系统磁盘布局
 
@@ -74,6 +75,13 @@ make -C mkfs all
 make fs-image
 ```
 
+默认镜像包含 `/init`、`/sh`、`/echo`、`/cat`、`/mkdir` 和 `/rm`。
+只生成根目录为空的底层测试镜像：
+
+```sh
+make fs-image-empty
+```
+
 指定块数或输出路径：
 
 ```sh
@@ -124,6 +132,7 @@ make test-all SANITIZE=0
 | `bitmap allocation and out-of-image tail` | 元数据/根块占用、数据块空闲、尾部无效位保留 |
 | `mkfs rejects invalid arguments` | 缺失参数、0、非数字、超过 u32、元数据空间不足、最小合法镜像 |
 | `mkfs repeatedly truncates and regenerates an image` | 4096/8193 块布局变化、同一路径截断和重复生成 |
+| `mkfs installs root ELF files with direct and indirect blocks` | 用户文件目录项、inode、直接块、一级间接块、逐字节内容和 bitmap |
 
 ## 7. 示例输出
 
@@ -171,7 +180,7 @@ Host 测试：
 - 内核文件系统挂载和运行时读取；
 - VirtIO 块设备和 Buffer Cache 对 `fs.img` 的实际访问；
 - QEMU 中由内核解析 Superblock、inode、bitmap 和目录项；
-- 普通文件、子目录、设备文件和用户程序打包；
+- 子目录和设备文件的 Host 侧预打包；
 - 一级间接块；
 - 日志、崩溃恢复和断电一致性；
 - 大端 Host；当前 mkfs 会明确拒绝大端宿主机；
