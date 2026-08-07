@@ -14,11 +14,17 @@
 
 #include "kernel_stubs.h"
 
+#include "../../../kernel/include/base/constants.h"
+#include "../../../kernel/include/base/error.h"
+
 #define TEST_PAGE_COUNT 8U
 #define TEST_PAGE_SIZE 4096U
 
 static _Alignas(TEST_PAGE_SIZE) u8 test_pages[TEST_PAGE_COUNT][TEST_PAGE_SIZE];
 static u8 test_page_used[TEST_PAGE_COUNT];
+static syscall_handler_t test_syscall_handlers[MINIRV_MAX_SYSCALLS];
+static vaddr_t test_syscall_arguments[6];
+static struct process_io *test_current_io;
 
 static void stub_zero(void *destination, usize length)
 {
@@ -103,6 +109,16 @@ struct address_space *process_current_address_space(void)
     return (struct address_space *)1;
 }
 
+struct process_io *process_current_io(void)
+{
+    return test_current_io;
+}
+
+void test_process_set_io(struct process_io *io)
+{
+    test_current_io = io;
+}
+
 void *page_alloc(void)
 {
     u32 index;
@@ -138,23 +154,136 @@ void page_free(void *page)
 i32 copy_to_user(struct address_space *space, vaddr_t user_dst,
                  const void *kernel_src, usize length)
 {
+    u8 *destination;
+    const u8 *source;
+    usize index;
+
     (void)space;
-    (void)user_dst;
-    (void)kernel_src;
-    (void)length;
-    /*
-	 * 测试路径不使用 console_read() → copy_to_user 路径。
-	 * 仅用于通过链接。
-	 */
-    return 0;
+    if (user_dst == 0U)
+    {
+        return MINIRV_EFAULT;
+    }
+    destination = (u8 *)user_dst;
+    source = (const u8 *)kernel_src;
+    for (index = 0U; index < length; index++)
+    {
+        destination[index] = source[index];
+    }
+    return MINIRV_OK;
 }
 
 i32 copy_from_user(struct address_space *space, void *kernel_dst,
                    vaddr_t user_src, usize length)
 {
+    u8 *destination;
+    const u8 *source;
+    usize index;
+
     (void)space;
-    (void)kernel_dst;
-    (void)user_src;
-    (void)length;
-    return 0;
+    if (user_src == 0U)
+    {
+        return MINIRV_EFAULT;
+    }
+    destination = (u8 *)kernel_dst;
+    source = (const u8 *)user_src;
+    for (index = 0U; index < length; index++)
+    {
+        destination[index] = source[index];
+    }
+    return MINIRV_OK;
+}
+
+/* ---- syscall registry and argument bridge ---- */
+
+void test_syscall_reset(void)
+{
+    stub_zero(test_syscall_handlers, sizeof(test_syscall_handlers));
+    stub_zero(test_syscall_arguments, sizeof(test_syscall_arguments));
+}
+
+void test_syscall_set_i32(i32 index, i32 value)
+{
+    if (index >= 0 && index < 6)
+    {
+        test_syscall_arguments[index] = (vaddr_t)(i64)value;
+    }
+}
+
+void test_syscall_set_address(i32 index, vaddr_t value)
+{
+    if (index >= 0 && index < 6)
+    {
+        test_syscall_arguments[index] = value;
+    }
+}
+
+i64 test_syscall_invoke(u32 identifier)
+{
+    if (
+        identifier >= MINIRV_MAX_SYSCALLS ||
+        test_syscall_handlers[identifier] == 0)
+    {
+        return MINIRV_ENOSYS;
+    }
+    return test_syscall_handlers[identifier]();
+}
+
+i32 syscall_register(u32 identifier, syscall_handler_t handler)
+{
+    if (identifier >= MINIRV_MAX_SYSCALLS || handler == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    test_syscall_handlers[identifier] = handler;
+    return MINIRV_OK;
+}
+
+i32 syscall_get_i32(i32 index, i32 *value)
+{
+    if (index < 0 || index >= 6 || value == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    *value = (i32)test_syscall_arguments[index];
+    return MINIRV_OK;
+}
+
+i32 syscall_get_address(i32 index, vaddr_t *value)
+{
+    if (index < 0 || index >= 6 || value == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    *value = test_syscall_arguments[index];
+    return MINIRV_OK;
+}
+
+i32 syscall_get_string(
+    i32 index,
+    char *buffer,
+    usize maximum_length)
+{
+    const char *source;
+    usize offset;
+
+    if (
+        index < 0 || index >= 6 || buffer == 0 ||
+        maximum_length == 0U)
+    {
+        return MINIRV_EINVAL;
+    }
+    source = (const char *)test_syscall_arguments[index];
+    if (source == 0)
+    {
+        return MINIRV_EFAULT;
+    }
+    for (offset = 0U; offset < maximum_length; offset++)
+    {
+        buffer[offset] = source[offset];
+        if (buffer[offset] == '\0')
+        {
+            return MINIRV_OK;
+        }
+    }
+    return MINIRV_ENAMETOOLONG;
 }

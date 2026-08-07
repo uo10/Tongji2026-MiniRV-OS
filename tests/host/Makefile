@@ -90,7 +90,25 @@ PROCESS_IO_OBJS := $(MOCK_OBJS) \
 	../../build/host/process_io.o \
 	test_process_io.o
 
-.PHONY: all console uart usercopy buffer-cache bitmap inode directory path file-objects process-io mkfs io clean
+FILE_SYSCALL_OBJS := $(MOCK_OBJS) \
+	mocks/mock_memory.o \
+	mocks/mock_syscall.o \
+	$(PROD_OBJS) \
+	mocks/mock_block_device.o \
+	mocks/mock_superblock.o \
+	../../build/host/buffer_cache.o \
+	../../build/host/bitmap.o \
+	../../build/host/inode.o \
+	../../build/host/directory.o \
+	../../build/host/path.o \
+	../../build/host/pipe.o \
+	../../build/host/file.o \
+	../../build/host/namespace.o \
+	../../build/host/process_io.o \
+	../../build/host/file_syscalls.o \
+	test_file_syscalls.o
+
+.PHONY: all console uart usercopy buffer-cache bitmap inode directory path file-objects process-io file-syscalls mkfs io clean
 
 all: io
 
@@ -134,11 +152,15 @@ process-io: $(PROCESS_IO_OBJS)
 	$(CC) $(CFLAGS_TEST) -o test-process-io $^
 	./test-process-io
 
+file-syscalls: $(FILE_SYSCALL_OBJS)
+	$(CC) $(CFLAGS_TEST) -o test-file-syscalls $^
+	./test-file-syscalls
+
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
 	./test-mkfs ../../build/mkfs
 
-io: console uart usercopy buffer-cache bitmap inode directory path file-objects process-io
+io: console uart usercopy buffer-cache bitmap inode directory path file-objects process-io file-syscalls
 	@echo "=== All I/O tests passed ==="
 
 # ---- 生产代码以测试模式编译 ----
@@ -211,6 +233,12 @@ io: console uart usercopy buffer-cache bitmap inode directory path file-objects 
 	mkdir -p ../../build/host
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+../../build/host/file_syscalls.o: ../../kernel/io/file_syscalls/file_syscalls.c \
+		../../kernel/include/api/io/file_syscalls.h \
+		../../kernel/io/process_io/process_io_internal.h mocks/mock_spinlock.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 ../../build/mkfs:
 	$(MAKE) -C ../.. mkfs
 
@@ -250,6 +278,10 @@ test_process_io.o: test_process_io.c test_utils.h mocks/mock_memory.h \
 		mocks/mock_superblock.h
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+test_file_syscalls.o: test_file_syscalls.c test_utils.h mocks/mock_memory.h \
+		mocks/mock_syscall.h mocks/mock_superblock.h
+	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
+
 test_%.o: test_%.c test_utils.h
 	$(CC) $(CFLAGS_TEST) -c -o $@ $<
 
@@ -258,16 +290,16 @@ test_%.o: test_%.c test_utils.h
 clean:
 	rm -f test-console test-uart test-usercopy test-buffer-cache test-bitmap \
 		test-inode test-directory test-path test-file-objects \
-		test-process-io test-mkfs
+		test-process-io test-file-syscalls test-mkfs
 	rm -f $(MOCK_OBJS) mocks/mock_block_device.o mocks/mock_superblock.o \
-		mocks/mock_memory.o \
+		mocks/mock_memory.o mocks/mock_syscall.o \
 		$(PROD_OBJS) ../../build/host/buffer_cache.o \
 		../../build/host/bitmap.o ../../build/host/inode.o \
 		../../build/host/directory.o ../../build/host/path.o \
 		../../build/host/pipe.o ../../build/host/file.o \
 		../../build/host/namespace.o \
-		../../build/host/process_io.o \
+		../../build/host/process_io.o ../../build/host/file_syscalls.o \
 		test_console.o test_uart.o \
 		test_usercopy.o test_buffer_cache.o test_bitmap.o test_mkfs.o
 	rm -f test_inode.o test_directory.o test_path.o test_file.o \
-		test_process_io.o
+		test_process_io.o test_file_syscalls.o

@@ -4,6 +4,7 @@
 #include "../../../kernel/include/base/types.h"
 
 struct spinlock;
+struct process_io;
 
 /*
  * process_sleep / process_wakeup mock。
@@ -19,5 +20,6 @@ extern int mock_process_sleep_call_count;
 extern int mock_process_wakeup_call_count;
 
 void mock_process_reset(void);
+void mock_process_set_io(struct process_io *io);
 
 #endif

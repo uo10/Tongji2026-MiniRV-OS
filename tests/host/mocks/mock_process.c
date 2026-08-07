@@ -5,11 +5,23 @@
 
 int mock_process_sleep_call_count  = 0;
 int mock_process_wakeup_call_count = 0;
+static struct process_io *mock_current_io;
 
 void mock_process_reset(void)
 {
     mock_process_sleep_call_count  = 0;
     mock_process_wakeup_call_count = 0;
+    mock_current_io = 0;
+}
+
+void mock_process_set_io(struct process_io *io)
+{
+    mock_current_io = io;
+}
+
+struct process_io *process_current_io(void)
+{
+    return mock_current_io;
 }
 
 /*

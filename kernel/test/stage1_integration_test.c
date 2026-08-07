@@ -1,4 +1,5 @@
 #include "../include/api/io/console.h"
+#include "../include/api/io/file_syscalls.h"
 #include "../include/api/io/storage.h"
 #include "../include/base/error.h"
 #include "../include/base/types.h"
@@ -14,6 +15,7 @@
 #include "../io/process_io/process_io_internal.h"
 #include "../io/uart/uart_internal.h"
 #include "../../user/include/file.h"
+#include "../../user/include/syscall_ids.h"
 
 static void test_puts(const char *text)
 {
@@ -800,6 +802,92 @@ static void test_process_io_context(void)
     test_pass("process_io_context");
 }
 
+static void test_file_syscall_path(void)
+{
+    struct process_io *io;
+    struct minirv_file_stat status;
+    file_descriptor_t descriptor;
+    file_descriptor_t pipe_descriptors[2];
+    char output[4];
+
+    test_puts("[TEST] file syscall integration\n");
+    test_syscall_reset();
+    if (file_syscalls_register() != MINIRV_OK)
+    {
+        test_fail("file_syscall_register");
+    }
+    io = process_io_create();
+    if (io == 0)
+    {
+        test_fail("file_syscall_context");
+    }
+    test_process_set_io(io);
+
+    test_syscall_set_address(0, (vaddr_t)"/syscall-file");
+    descriptor = (file_descriptor_t)test_syscall_invoke(MINIRV_SYS_CREATE);
+    if (descriptor != 3)
+    {
+        test_fail("file_syscall_create");
+    }
+    test_syscall_set_i32(0, descriptor);
+    test_syscall_set_address(1, (vaddr_t)"data");
+    test_syscall_set_i32(2, 4);
+    if (test_syscall_invoke(MINIRV_SYS_WRITE) != 4)
+    {
+        test_fail("file_syscall_write");
+    }
+    test_syscall_set_i32(0, descriptor);
+    test_syscall_set_address(1, (vaddr_t)&status);
+    if (
+        test_syscall_invoke(MINIRV_SYS_FSTAT) != MINIRV_OK ||
+        status.type != MINIRV_USER_FILE_REGULAR || status.size != 4U)
+    {
+        test_fail("file_syscall_fstat");
+    }
+    test_syscall_set_i32(0, descriptor);
+    if (test_syscall_invoke(MINIRV_SYS_CLOSE) != MINIRV_OK)
+    {
+        test_fail("file_syscall_close");
+    }
+
+    test_syscall_set_address(0, (vaddr_t)"/syscall-file");
+    test_syscall_set_i32(1, MINIRV_OPEN_READ);
+    descriptor = (file_descriptor_t)test_syscall_invoke(MINIRV_SYS_OPEN);
+    test_syscall_set_i32(0, descriptor);
+    test_syscall_set_address(1, (vaddr_t)output);
+    test_syscall_set_i32(2, 4);
+    if (
+        descriptor != 3 || test_syscall_invoke(MINIRV_SYS_READ) != 4 ||
+        output[0] != 'd' || output[1] != 'a' ||
+        output[2] != 't' || output[3] != 'a')
+    {
+        test_fail("file_syscall_read");
+    }
+    test_syscall_set_i32(0, descriptor);
+    (void)test_syscall_invoke(MINIRV_SYS_CLOSE);
+
+    test_syscall_set_address(0, (vaddr_t)pipe_descriptors);
+    if (
+        test_syscall_invoke(MINIRV_SYS_PIPE) != MINIRV_OK ||
+        pipe_descriptors[0] != 3 || pipe_descriptors[1] != 4)
+    {
+        test_fail("file_syscall_pipe");
+    }
+    test_syscall_set_i32(0, pipe_descriptors[1]);
+    (void)test_syscall_invoke(MINIRV_SYS_CLOSE);
+    test_syscall_set_i32(0, pipe_descriptors[0]);
+    (void)test_syscall_invoke(MINIRV_SYS_CLOSE);
+
+    test_syscall_set_address(0, (vaddr_t)"/syscall-file");
+    if (test_syscall_invoke(MINIRV_SYS_UNLINK) != MINIRV_OK)
+    {
+        test_fail("file_syscall_unlink");
+    }
+    test_process_set_io(0);
+    process_io_destroy(io);
+    test_pass("file_syscalls");
+}
+
 static void test_block_bounds(
     const struct minirv_superblock *superblock)
 {
@@ -876,6 +964,7 @@ void run_standard_tests(void)
     test_path_resolution();
     test_file_objects();
     test_process_io_context();
+    test_file_syscall_path();
 
     /* Cache 在 bitmap 写回验证中被重置，因此重新取得 superblock 指针。 */
     superblock = filesystem_get_superblock();

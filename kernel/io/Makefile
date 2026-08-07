@@ -125,11 +125,25 @@ PROCESS_IO_HEADERS := process_io/process_io_internal.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 PROCESS_IO_OBJECT := $(BUILD_DIR)/process_io.o
 
-.PHONY: all storage block-device buffer-cache superblock bitmap inode directory path file-objects process-io clean
+FILE_SYSCALLS_SOURCE := file_syscalls/file_syscalls.c
+FILE_SYSCALLS_HEADERS := filesystem/file_internal.h \
+	filesystem/namespace_internal.h \
+	process_io/process_io_internal.h \
+	$(ROOT_DIR)/kernel/include/api/core/process.h \
+	$(ROOT_DIR)/kernel/include/api/core/syscall.h \
+	$(ROOT_DIR)/kernel/include/api/core/usercopy.h \
+	$(ROOT_DIR)/kernel/include/api/io/file_syscalls.h \
+	$(ROOT_DIR)/kernel/include/api/io/process_io.h \
+	$(ROOT_DIR)/kernel/include/base/error.h \
+	$(ROOT_DIR)/user/include/file.h \
+	$(ROOT_DIR)/user/include/syscall_ids.h
+FILE_SYSCALLS_OBJECT := $(BUILD_DIR)/file_syscalls.o
+
+.PHONY: all storage block-device buffer-cache superblock bitmap inode directory path file-objects process-io file-syscalls clean
 
 all: storage
 
-storage: block-device buffer-cache superblock bitmap inode directory path file-objects process-io
+storage: block-device buffer-cache superblock bitmap inode directory path file-objects process-io file-syscalls
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
@@ -149,6 +163,8 @@ path: $(PATH_OBJECT)
 file-objects: $(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT)
 
 process-io: $(PROCESS_IO_OBJECT)
+
+file-syscalls: $(FILE_SYSCALLS_OBJECT)
 
 $(BUILD_DIR):
 	mkdir -p $@
@@ -186,7 +202,11 @@ $(NAMESPACE_OBJECT): $(NAMESPACE_SOURCE) $(NAMESPACE_HEADERS) | $(BUILD_DIR)
 $(PROCESS_IO_OBJECT): $(PROCESS_IO_SOURCE) $(PROCESS_IO_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
+$(FILE_SYSCALLS_OBJECT): $(FILE_SYSCALLS_SOURCE) $(FILE_SYSCALLS_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
 clean:
 	rm -f $(BLOCK_OBJECT) $(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT) \
 		$(BITMAP_OBJECT) $(INODE_OBJECT) $(DIRECTORY_OBJECT) $(PATH_OBJECT) \
-		$(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT) $(PROCESS_IO_OBJECT)
+		$(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT) $(PROCESS_IO_OBJECT) \
+		$(FILE_SYSCALLS_OBJECT)

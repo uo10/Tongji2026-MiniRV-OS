@@ -41,7 +41,8 @@ COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/pipe.o \
 	$(BUILD_DIR)/file.o \
 	$(BUILD_DIR)/namespace.o \
-	$(BUILD_DIR)/process_io.o
+	$(BUILD_DIR)/process_io.o \
+	$(BUILD_DIR)/file_syscalls.o
 
 .PHONY: test qemu-test test-stage1 test-init test-cache test-bitmap \
 	test-persistence test-errors test-exhaustion images clean
@@ -165,6 +166,10 @@ $(BUILD_DIR)/namespace.o: $(ROOT_DIR)/kernel/io/filesystem/namespace.c \
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/process_io.o: $(ROOT_DIR)/kernel/io/process_io/process_io.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/file_syscalls.o: $(ROOT_DIR)/kernel/io/file_syscalls/file_syscalls.c \
 		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 

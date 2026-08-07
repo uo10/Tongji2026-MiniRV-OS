@@ -13,6 +13,9 @@
 
 #include "../../../kernel/include/base/types.h"
 #include "../../../kernel/include/api/core/sync.h"
+#include "../../../kernel/include/api/core/syscall.h"
+
+struct process_io;
 
 /* ---- 类型定义（过渡性，A 完成后移除） ---- */
 struct address_space { int __stub; };
@@ -30,6 +33,14 @@ void sleeplock_release(struct sleeplock *lock);
 void process_sleep(void *channel, struct spinlock *lock);
 void process_wakeup(void *channel);
 struct address_space *process_current_address_space(void);
+struct process_io *process_current_io(void);
+
+/* ---- syscall test bridge ---- */
+void test_syscall_reset(void);
+void test_syscall_set_i32(i32 index, i32 value);
+void test_syscall_set_address(i32 index, vaddr_t value);
+i64 test_syscall_invoke(u32 identifier);
+void test_process_set_io(struct process_io *io);
 
 /* ---- page allocator stubs ---- */
 void *page_alloc(void);
