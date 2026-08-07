@@ -108,7 +108,7 @@ FILE_SYSCALL_OBJS := $(MOCK_OBJS) \
 	../../build/host/file_syscalls.o \
 	test_file_syscalls.o
 
-.PHONY: all console uart usercopy buffer-cache bitmap inode directory path file-objects process-io file-syscalls mkfs io clean
+.PHONY: all console uart usercopy buffer-cache bitmap inode directory path file-objects process-io file-syscalls user-runtime mkfs io clean
 
 all: io
 
@@ -155,6 +155,11 @@ process-io: $(PROCESS_IO_OBJS)
 file-syscalls: $(FILE_SYSCALL_OBJS)
 	$(CC) $(CFLAGS_TEST) -o test-file-syscalls $^
 	./test-file-syscalls
+
+user-runtime: ../../build/host/user_string.o \
+		../../build/host/user_io.o test_user_runtime.o
+	$(CC) $(CFLAGS_TEST) -o test-user-runtime $^
+	./test-user-runtime
 
 mkfs: test_mkfs.o ../../build/mkfs
 	$(CC) $(CFLAGS_TEST) -o test-mkfs test_mkfs.o
@@ -239,6 +244,15 @@ io: console uart usercopy buffer-cache bitmap inode directory path file-objects 
 	mkdir -p ../../build/host
 	$(CC) $(CFLAGS_TEST) $(TEST_PREAMBLE) -c -o $@ $<
 
+../../build/host/user_string.o: ../../user/lib/string.c \
+		../../user/include/runtime.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) -c -o $@ $<
+
+../../build/host/user_io.o: ../../user/lib/io.c ../../user/include/runtime.h
+	mkdir -p ../../build/host
+	$(CC) $(CFLAGS_TEST) -c -o $@ $<
+
 ../../build/mkfs:
 	$(MAKE) -C ../.. mkfs
 
@@ -290,7 +304,7 @@ test_%.o: test_%.c test_utils.h
 clean:
 	rm -f test-console test-uart test-usercopy test-buffer-cache test-bitmap \
 		test-inode test-directory test-path test-file-objects \
-		test-process-io test-file-syscalls test-mkfs
+		test-process-io test-file-syscalls test-user-runtime test-mkfs
 	rm -f $(MOCK_OBJS) mocks/mock_block_device.o mocks/mock_superblock.o \
 		mocks/mock_memory.o mocks/mock_syscall.o \
 		$(PROD_OBJS) ../../build/host/buffer_cache.o \
@@ -299,7 +313,8 @@ clean:
 		../../build/host/pipe.o ../../build/host/file.o \
 		../../build/host/namespace.o \
 		../../build/host/process_io.o ../../build/host/file_syscalls.o \
+		../../build/host/user_string.o ../../build/host/user_io.o \
 		test_console.o test_uart.o \
 		test_usercopy.o test_buffer_cache.o test_bitmap.o test_mkfs.o
 	rm -f test_inode.o test_directory.o test_path.o test_file.o \
-		test_process_io.o test_file_syscalls.o
+		test_process_io.o test_file_syscalls.o test_user_runtime.o

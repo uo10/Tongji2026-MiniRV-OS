@@ -1,8 +1,8 @@
 # user
 
 - 模块负责人：B
-- 当前状态：未实现
-- 后续建议分支：`feat/b-user-runtime`、`feat/b-user-shell`
+- 当前状态：运行时实现中
+- 实现分支：`feat/b-user-runtime`、`feat/b-user-shell`
 
 ## 模块职责
 
@@ -30,9 +30,9 @@
 
 - 用户程序通过文件系统镜像和文件类系统调用依赖 B 的存储与文件系统。
 
-## 验收标准
+## 当前运行时
 
-- 本阶段不创建用户程序实现。
-- 用户态代码只允许包含 `user/include` 中的 ABI。
-- 不依赖宿主 libc 作为内核运行时的一部分。
-
+- `_start` 接收 `a0=argc`、`a1=argv`，调用 `main` 后进入 `exit`。
+- 系统调用号使用 `a7`，参数使用 `a0-a5`，返回值使用 `a0`。
+- 提供文件、进程、字符串和最小输出接口，不提供宿主 libc、堆或动态链接。
+- `make -C user runtime` 生成 `build/user/libminirv.a` 和静态链接检查 ELF。
