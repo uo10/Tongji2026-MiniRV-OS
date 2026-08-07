@@ -1,7 +1,7 @@
 # user
 
 - 模块负责人：B
-- 当前状态：运行时实现中
+- 当前状态：运行时、init、Shell 与基础命令已实现
 - 实现分支：`feat/b-user-runtime`、`feat/b-user-shell`
 
 ## 模块职责
@@ -36,3 +36,13 @@
 - 系统调用号使用 `a7`，参数使用 `a0-a5`，返回值使用 `a0`。
 - 提供文件、进程、字符串和最小输出接口，不提供宿主 libc、堆或动态链接。
 - `make -C user runtime` 生成 `build/user/libminirv.a` 和静态链接检查 ELF。
+
+## 用户程序
+
+- `/init`：循环启动并回收 `/sh`。
+- `/sh`：支持内建 `cd/exit/help`、最多四级管道以及 `<`、`>` 重定向。
+- `/echo`、`/cat`、`/mkdir`、`/rm`：最小外部命令。
+- 不支持引号、变量、通配符、后台任务、追加重定向、`ls` 或 `pwd`。
+
+执行 `make -C user programs` 构建全部用户 ELF。完整运行依赖 A 提供真实的
+用户态 Trap、`fork/exec/wait/exit`、ELF 加载和首进程 `/init`。

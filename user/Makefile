@@ -24,12 +24,16 @@ LIB_OBJECTS := $(BUILD_DIR)/syscall_asm.o \
 	$(BUILD_DIR)/io.o
 LIBRARY := $(BUILD_DIR)/libminirv.a
 RUNTIME_TEST := $(BUILD_DIR)/runtime-link-test.elf
+PROGRAM_NAMES := init sh echo cat mkdir rm
+PROGRAM_ELFS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(PROGRAM_NAMES)))
 
-.PHONY: all runtime check clean
+.PHONY: all runtime programs check clean
 
-all: runtime
+all: programs
 
 runtime: $(LIBRARY) $(RUNTIME_TEST)
+
+programs: runtime $(PROGRAM_ELFS)
 
 check: runtime
 	$(READELF) -h $(RUNTIME_TEST)
@@ -58,6 +62,26 @@ $(BUILD_DIR)/runtime_link_test.o: tests/runtime_link_test.c \
 $(RUNTIME_TEST): $(START_OBJECT) $(BUILD_DIR)/runtime_link_test.o $(LIBRARY) user.ld
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ \
 		$(START_OBJECT) $(BUILD_DIR)/runtime_link_test.o $(LIBRARY)
+
+$(BUILD_DIR)/shell_parse.o: programs/shell_parse.c programs/shell_parse.h \
+		include/limits.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/sh.o: programs/sh.c programs/shell_parse.h \
+		include/runtime.h include/limits.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/%.o: programs/%.c include/runtime.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/sh.elf: $(START_OBJECT) $(BUILD_DIR)/sh.o \
+		$(BUILD_DIR)/shell_parse.o $(LIBRARY) user.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ \
+		$(START_OBJECT) $(BUILD_DIR)/sh.o $(BUILD_DIR)/shell_parse.o $(LIBRARY)
+
+$(BUILD_DIR)/%.elf: $(START_OBJECT) $(BUILD_DIR)/%.o $(LIBRARY) user.ld
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ \
+		$(START_OBJECT) $(BUILD_DIR)/$*.o $(LIBRARY)
 
 clean:
 	rm -rf $(BUILD_DIR)
