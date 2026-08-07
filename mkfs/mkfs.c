@@ -253,6 +253,233 @@ static void write_disk_inode(
     write_block(image_fd, block_number, block);
 }
 
+static struct minirv_disk_inode read_disk_inode(
+    int image_fd,
+    const struct minirv_superblock *superblock,
+    u32 inode_number)
+{
+    struct minirv_disk_inode inode;
+    u32 per_block;
+    u32 block_number;
+    u32 index_in_block;
+    u8 block[MINIRV_FS_BLOCK_SIZE];
+    usize inode_offset;
+
+    if (inode_number >= superblock->inode_count)
+    {
+        fatal("inode number is out of range");
+    }
+    per_block = inodes_per_block();
+    block_number = superblock->inode_start + inode_number / per_block;
+    index_in_block = inode_number % per_block;
+    inode_offset = (usize)index_in_block * sizeof(inode);
+    read_block(image_fd, block_number, block);
+    memcpy(&inode, block + inode_offset, sizeof(inode));
+    return inode;
+}
+
+static u32 allocate_image_block(
+    const struct minirv_superblock *superblock,
+    u32 *next_block)
+{
+    u32 result;
+
+    if (*next_block >= superblock->total_blocks)
+    {
+        fatal("filesystem image has no space for input files");
+    }
+    result = *next_block;
+    (*next_block)++;
+    return result;
+}
+
+static void read_host_file_block(
+    int host_fd,
+    u8 block[MINIRV_FS_BLOCK_SIZE],
+    usize requested)
+{
+    usize completed;
+    ssize_t bytes_read;
+
+    memset(block, 0, MINIRV_FS_BLOCK_SIZE);
+    completed = 0U;
+    while (completed < requested)
+    {
+        bytes_read = read(host_fd, block + completed, requested - completed);
+        if (bytes_read < 0)
+        {
+            fatal_errno("read input file");
+        }
+        if (bytes_read == 0)
+        {
+            fatal("input file changed while being copied");
+        }
+        completed += (usize)bytes_read;
+    }
+}
+
+static void add_root_directory_entry(
+    int image_fd,
+    const struct minirv_superblock *superblock,
+    u32 entry_index,
+    u32 inode_number,
+    const char *name)
+{
+    struct minirv_disk_inode root_inode;
+    struct minirv_dir_entry entries[
+        MINIRV_FS_BLOCK_SIZE / sizeof(struct minirv_dir_entry)];
+
+    if (entry_index >= MINIRV_FS_BLOCK_SIZE / sizeof(entries[0]))
+    {
+        fatal("too many root directory input files");
+    }
+    read_block(image_fd, superblock->data_start, entries);
+    if (entries[entry_index].inode_number != 0U)
+    {
+        fatal("duplicate root directory entry");
+    }
+    entries[entry_index].inode_number = inode_number;
+    set_directory_name(entries[entry_index].name, name);
+    write_block(image_fd, superblock->data_start, entries);
+
+    root_inode = read_disk_inode(
+        image_fd, superblock, MINIRV_FS_ROOT_INODE);
+    root_inode.size =
+        (entry_index + 1U) * (u32)sizeof(struct minirv_dir_entry);
+    write_disk_inode(
+        image_fd, superblock, MINIRV_FS_ROOT_INODE, &root_inode);
+}
+
+static void install_regular_file(
+    int image_fd,
+    const struct minirv_superblock *superblock,
+    const char *host_path,
+    const char *target_name,
+    u32 inode_number,
+    u32 directory_entry,
+    u32 *next_block)
+{
+    struct minirv_disk_inode inode;
+    struct stat status;
+    u32 indirect_entries[MINIRV_FS_BLOCK_SIZE / sizeof(u32)];
+    u8 data[MINIRV_FS_BLOCK_SIZE];
+    u64 maximum_size;
+    u64 remaining;
+    usize requested;
+    u32 logical_block;
+    u32 data_block;
+    int host_fd;
+
+    host_fd = open(host_path, O_RDONLY);
+    if (host_fd < 0)
+    {
+        fatal_errno("open input file");
+    }
+    if (fstat(host_fd, &status) < 0)
+    {
+        close(host_fd);
+        fatal_errno("fstat input file");
+    }
+    maximum_size =
+        ((u64)MINIRV_FS_DIRECT_BLOCKS +
+         (u64)(MINIRV_FS_BLOCK_SIZE / sizeof(u32))) *
+        MINIRV_FS_BLOCK_SIZE;
+    if (!S_ISREG(status.st_mode) || status.st_size < 0 ||
+        (u64)status.st_size > maximum_size ||
+        (u64)status.st_size > UINT32_MAX)
+    {
+        close(host_fd);
+        fatal("input must be a supported regular file");
+    }
+
+    memset(&inode, 0, sizeof(inode));
+    memset(indirect_entries, 0, sizeof(indirect_entries));
+    inode.type = MINIRV_INODE_FILE;
+    inode.link_count = 1U;
+    inode.size = (u32)status.st_size;
+    remaining = (u64)status.st_size;
+    logical_block = 0U;
+    while (remaining != 0U)
+    {
+        if (
+            logical_block == MINIRV_FS_DIRECT_BLOCKS &&
+            inode.blocks[MINIRV_FS_DIRECT_BLOCKS] == 0U)
+        {
+            inode.blocks[MINIRV_FS_DIRECT_BLOCKS] =
+                allocate_image_block(superblock, next_block);
+        }
+        data_block = allocate_image_block(superblock, next_block);
+        if (logical_block < MINIRV_FS_DIRECT_BLOCKS)
+        {
+            inode.blocks[logical_block] = data_block;
+        }
+        else
+        {
+            indirect_entries[
+                logical_block - MINIRV_FS_DIRECT_BLOCKS] = data_block;
+        }
+        requested = remaining > MINIRV_FS_BLOCK_SIZE
+            ? MINIRV_FS_BLOCK_SIZE
+            : (usize)remaining;
+        read_host_file_block(host_fd, data, requested);
+        write_block(image_fd, data_block, data);
+        remaining -= requested;
+        logical_block++;
+    }
+    if (inode.blocks[MINIRV_FS_DIRECT_BLOCKS] != 0U)
+    {
+        write_block(
+            image_fd,
+            inode.blocks[MINIRV_FS_DIRECT_BLOCKS],
+            indirect_entries);
+    }
+    if (close(host_fd) < 0)
+    {
+        fatal_errno("close input file");
+    }
+    write_disk_inode(image_fd, superblock, inode_number, &inode);
+    add_root_directory_entry(
+        image_fd, superblock, directory_entry, inode_number, target_name);
+}
+
+static void parse_program_specification(
+    const char *specification,
+    char target_name[MINIRV_FS_NAME_MAX + 1U],
+    const char **host_path)
+{
+    const char *separator;
+    const char *cursor;
+    usize length;
+
+    separator = strchr(specification, '=');
+    if (separator == NULL || specification[0] != '/' ||
+        separator[1] == '\0')
+    {
+        fatal("input file must use /name=host-path syntax");
+    }
+    length = (usize)(separator - specification - 1);
+    if (length == 0U || length > MINIRV_FS_NAME_MAX)
+    {
+        fatal("input target name is invalid");
+    }
+    for (cursor = specification + 1; cursor < separator; cursor++)
+    {
+        if (*cursor == '/')
+        {
+            fatal("input targets must be in the root directory");
+        }
+    }
+    memset(target_name, 0, MINIRV_FS_NAME_MAX + 1U);
+    memcpy(target_name, specification + 1, length);
+    if (
+        strcmp(target_name, ".") == 0 ||
+        strcmp(target_name, "..") == 0)
+    {
+        fatal("input target name is reserved");
+    }
+    *host_path = separator + 1;
+}
+
 /*
  * 根据总块数计算磁盘布局。
  */
@@ -436,7 +663,8 @@ static void initialize_root_directory(
  */
 static void initialize_bitmap(
     int image_fd,
-    const struct minirv_superblock *superblock)
+    const struct minirv_superblock *superblock,
+    u32 allocated_through)
 {
     usize bitmap_size;
     u8 *bitmap;
@@ -460,22 +688,12 @@ static void initialize_bitmap(
      * 从 Block 0 到 data_start - 1
      * 全部属于文件系统元数据区域。
      */
-    for (
-        block_number = 0;
-        block_number < superblock->data_start;
-        block_number++)
+    for (block_number = 0; block_number < allocated_through; block_number++)
     {
         bitmap_mark_used(
             bitmap,
             block_number);
     }
-
-    /*
-     * 根目录使用 data_start 作为第一个数据块。
-     */
-    bitmap_mark_used(
-        bitmap,
-        superblock->data_start);
 
     /* 不存在的尾部块必须标记为占用，避免分配器越过镜像末尾。 */
     bitmap_capacity =
@@ -608,12 +826,20 @@ int main(int argc, char **argv)
     u32 total_blocks;
     int image_fd;
     struct minirv_superblock superblock;
+    char target_name[MINIRV_FS_NAME_MAX + 1U];
+    char previous_name[MINIRV_FS_NAME_MAX + 1U];
+    const char *host_path;
+    const char *ignored_host_path;
+    u32 next_block;
+    u32 program_index;
+    u32 previous_index;
 
-    if (argc != 3)
+    if (argc < 3)
     {
         fprintf(
             stderr,
-            "usage: %s <image-path> <total-blocks>\n",
+            "usage: %s <image-path> <total-blocks> "
+            "[/target=host-file ...]\n",
             argv[0]);
 
         return EXIT_FAILURE;
@@ -652,9 +878,52 @@ int main(int argc, char **argv)
         image_fd,
         &superblock);
 
+    if ((u32)(argc - 3) >
+        MINIRV_FS_BLOCK_SIZE / sizeof(struct minirv_dir_entry) - 2U)
+    {
+        close(image_fd);
+        fatal("too many root directory input files");
+    }
+    next_block = superblock.data_start + 1U;
+    for (program_index = 0U;
+         program_index < (u32)(argc - 3);
+         program_index++)
+    {
+        parse_program_specification(
+            argv[program_index + 3U], target_name, &host_path);
+        for (previous_index = 0U;
+             previous_index < program_index;
+             previous_index++)
+        {
+            parse_program_specification(
+                argv[previous_index + 3U],
+                previous_name,
+                &ignored_host_path);
+            if (strcmp(target_name, previous_name) == 0)
+            {
+                close(image_fd);
+                fatal("duplicate input target name");
+            }
+        }
+        if (program_index + 2U >= superblock.inode_count)
+        {
+            close(image_fd);
+            fatal("filesystem image has no free inode for input file");
+        }
+        install_regular_file(
+            image_fd,
+            &superblock,
+            host_path,
+            target_name,
+            program_index + 2U,
+            program_index + 2U,
+            &next_block);
+    }
+
     initialize_bitmap(
         image_fd,
-        &superblock);
+        &superblock,
+        next_block);
 
     if (fsync(image_fd) < 0)
     {

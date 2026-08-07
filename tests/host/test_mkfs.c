@@ -76,6 +76,55 @@ static int run_mkfs(
     return WEXITSTATUS(status);
 }
 
+static int run_mkfs_with_inputs(
+    const char *mkfs_path,
+    const char *first,
+    const char *second)
+{
+    pid_t child;
+    pid_t waited;
+    int status;
+
+    child = fork();
+    if (child < 0)
+    {
+        return -1;
+    }
+    if (child == 0)
+    {
+        char *arguments[7];
+        int index = 0;
+        int null_fd;
+
+        arguments[index++] = (char *)mkfs_path;
+        arguments[index++] = test_image_path;
+        arguments[index++] = "4096";
+        if (first != NULL)
+        {
+            arguments[index++] = (char *)first;
+        }
+        if (second != NULL)
+        {
+            arguments[index++] = (char *)second;
+        }
+        arguments[index] = NULL;
+        null_fd = open("/dev/null", O_WRONLY);
+        if (null_fd >= 0)
+        {
+            (void)dup2(null_fd, STDOUT_FILENO);
+            (void)dup2(null_fd, STDERR_FILENO);
+            (void)close(null_fd);
+        }
+        execv(mkfs_path, arguments);
+        _exit(127);
+    }
+    do
+    {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    return waited >= 0 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
 static void read_exact(
     int file_descriptor,
     void *destination,
@@ -326,6 +375,163 @@ static void test_repeated_generation(const char *mkfs_path)
     ASSERT_EQ(4096LL * MINIRV_FS_BLOCK_SIZE, image_stat.st_size);
 }
 
+static void write_pattern_file(
+    char path[],
+    usize length,
+    u8 seed)
+{
+    u8 buffer[257];
+    usize completed;
+    usize chunk;
+    usize index;
+    ssize_t written;
+    int descriptor;
+
+    descriptor = mkstemp(path);
+    if (descriptor < 0)
+    {
+        perror("mkstemp input");
+        exit(EXIT_FAILURE);
+    }
+    completed = 0U;
+    while (completed < length)
+    {
+        chunk = length - completed;
+        if (chunk > sizeof(buffer))
+        {
+            chunk = sizeof(buffer);
+        }
+        for (index = 0U; index < chunk; index++)
+        {
+            buffer[index] = (u8)(seed + (completed + index) % 251U);
+        }
+        written = write(descriptor, buffer, chunk);
+        if (written != (ssize_t)chunk)
+        {
+            perror("write input");
+            exit(EXIT_FAILURE);
+        }
+        completed += chunk;
+    }
+    ASSERT_EQ(0, close(descriptor));
+}
+
+static void verify_installed_file(
+    int image_fd,
+    const struct minirv_superblock *superblock,
+    u32 inode_number,
+    usize length,
+    u8 seed)
+{
+    struct minirv_disk_inode inode;
+    u32 indirect[MINIRV_FS_BLOCK_SIZE / sizeof(u32)];
+    u8 block[MINIRV_FS_BLOCK_SIZE];
+    usize completed;
+    usize chunk;
+    usize index;
+    u32 logical;
+    u32 block_number;
+
+    inode = read_inode(image_fd, superblock, inode_number);
+    ASSERT_EQ(MINIRV_INODE_FILE, inode.type);
+    ASSERT_EQ(1, inode.link_count);
+    ASSERT_EQ(length, inode.size);
+    if (length > MINIRV_FS_DIRECT_BLOCKS * MINIRV_FS_BLOCK_SIZE)
+    {
+        ASSERT_TRUE(inode.blocks[MINIRV_FS_DIRECT_BLOCKS] != 0U);
+        read_exact(
+            image_fd,
+            indirect,
+            sizeof(indirect),
+            (off_t)inode.blocks[MINIRV_FS_DIRECT_BLOCKS] *
+                MINIRV_FS_BLOCK_SIZE);
+    }
+    completed = 0U;
+    logical = 0U;
+    while (completed < length)
+    {
+        block_number = logical < MINIRV_FS_DIRECT_BLOCKS
+            ? inode.blocks[logical]
+            : indirect[logical - MINIRV_FS_DIRECT_BLOCKS];
+        ASSERT_TRUE(block_number != 0U);
+        read_exact(
+            image_fd,
+            block,
+            sizeof(block),
+            (off_t)block_number * MINIRV_FS_BLOCK_SIZE);
+        chunk = length - completed;
+        if (chunk > sizeof(block))
+        {
+            chunk = sizeof(block);
+        }
+        for (index = 0U; index < chunk; index++)
+        {
+            ASSERT_EQ(
+                (u8)(seed + (completed + index) % 251U),
+                block[index]);
+        }
+        completed += chunk;
+        logical++;
+    }
+}
+
+static void test_user_file_installation(const char *mkfs_path)
+{
+    char small_path[] = "/tmp/minirv-small-XXXXXX";
+    char large_path[] = "/tmp/minirv-large-XXXXXX";
+    char small_spec[128];
+    char large_spec[128];
+    struct minirv_superblock superblock;
+    struct minirv_disk_inode root;
+    struct minirv_dir_entry entries[4];
+    u8 bitmap[MINIRV_FS_BLOCK_SIZE];
+    usize large_length;
+    int image_fd;
+
+    TEST("mkfs installs root ELF files with direct and indirect blocks");
+    large_length = 13U * MINIRV_FS_BLOCK_SIZE + 17U;
+    write_pattern_file(small_path, 37U, 3U);
+    write_pattern_file(large_path, large_length, 11U);
+    (void)snprintf(small_spec, sizeof(small_spec), "/small=%s", small_path);
+    (void)snprintf(large_spec, sizeof(large_spec), "/large=%s", large_path);
+    ASSERT_EQ(0, run_mkfs_with_inputs(
+        mkfs_path, small_spec, large_spec));
+
+    image_fd = open(test_image_path, O_RDONLY);
+    ASSERT_TRUE(image_fd >= 0);
+    read_exact(
+        image_fd, &superblock, sizeof(superblock), MINIRV_FS_BLOCK_SIZE);
+    root = read_inode(image_fd, &superblock, MINIRV_FS_ROOT_INODE);
+    ASSERT_EQ(sizeof(entries), root.size);
+    read_exact(
+        image_fd,
+        entries,
+        sizeof(entries),
+        (off_t)root.blocks[0] * MINIRV_FS_BLOCK_SIZE);
+    ASSERT_EQ(2, entries[2].inode_number);
+    ASSERT_EQ(0, strcmp(entries[2].name, "small"));
+    ASSERT_EQ(3, entries[3].inode_number);
+    ASSERT_EQ(0, strcmp(entries[3].name, "large"));
+    verify_installed_file(image_fd, &superblock, 2U, 37U, 3U);
+    verify_installed_file(
+        image_fd, &superblock, 3U, large_length, 11U);
+
+    read_exact(
+        image_fd,
+        bitmap,
+        sizeof(bitmap),
+        (off_t)superblock.bitmap_start * MINIRV_FS_BLOCK_SIZE);
+    ASSERT_TRUE(bitmap_is_used(bitmap, superblock.data_start));
+    ASSERT_TRUE(bitmap_is_used(bitmap, superblock.data_start + 16U));
+    ASSERT_TRUE(!bitmap_is_used(bitmap, superblock.data_start + 17U));
+    ASSERT_EQ(0, close(image_fd));
+    ASSERT_TRUE(run_mkfs_with_inputs(
+        mkfs_path, small_spec, small_spec) != 0);
+
+    (void)unlink(small_path);
+    (void)unlink(large_path);
+}
+
 int main(int argc, char **argv)
 {
     int temporary_fd;
@@ -351,6 +557,7 @@ int main(int argc, char **argv)
     test_bitmap();
     test_invalid_arguments(argv[1]);
     test_repeated_generation(argv[1]);
+    test_user_file_installation(argv[1]);
     TEST_END();
 
     (void)unlink(test_image_path);

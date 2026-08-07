@@ -1,8 +1,8 @@
 # mkfs
 
 - 模块负责人：B
-- 当前状态：已实现最小空文件系统镜像生成与 Host 测试
-- 后续建议分支：`feat/b-filesystem`
+- 当前状态：已支持用户程序镜像
+- 实现分支：`feat/b-user-image`
 
 ## 模块职责
 
@@ -31,5 +31,11 @@
 - Host 测试能够解析并验证生成的镜像。
 - 不生成前端或 Host Bridge 项目。
 
-当前版本只创建空根目录，尚未打包用户程序。详细测试方法见
-`docs/TEST_MKFS.md`。
+用户程序使用 `/target=host-file` 参数安装到根目录，例如：
+
+```sh
+build/mkfs fs.img 4096 /init=build/user/init.elf /sh=build/user/sh.elf
+```
+
+普通文件支持 12 个直接块和 1 个一级间接块。工具会同步写入 inode、
+根目录项和 bitmap，并拒绝重复名称、非法目标、空间不足和过大文件。
