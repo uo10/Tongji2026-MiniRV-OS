@@ -8,6 +8,7 @@
 #include "../../include/base/constants.h"
 #include "../../include/base/error.h"
 #include "../arch/riscv/csr.h"
+#include "../interrupt/interrupt_internal.h"
 #include "../process/process_internal.h"
 #include "../scheduler/scheduler_internal.h"
 #include "../sync/sync_internal.h"
@@ -412,6 +413,11 @@ void trap_handle_user(void)
 
   if (record->cause == RISCV_SCAUSE_USER_ECALL) {
     dispatch_user_syscall(frame, process->address_space);
+  } else if (record->cause ==
+             (RISCV_SCAUSE_INTERRUPT |
+              RISCV_SCAUSE_SUPERVISOR_SOFTWARE)) {
+    interrupt_handle_timer();
+    scheduler_preempt_current();
   } else if (trap_dispatch_supervisor_interrupt(
                  record->cause) == 0) {
     trap_fail_stop();

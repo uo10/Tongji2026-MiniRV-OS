@@ -1,8 +1,8 @@
 # kernel/core/scheduler
 
 - 模块负责人：A
-- 当前状态：调度器与 RV64 内核上下文切换基础已实现
-- 当前分支：`feat/a-scheduler`
+- 当前状态：调度器、RV64 内核上下文切换与用户态时钟抢占已实现
+- 当前分支：`feat/a-preemption`
 
 ## 模块职责
 
@@ -11,6 +11,8 @@
 - 原子完成 `RUNNABLE -> RUNNING` 的进程认领。
 - 保存和恢复 `ra`、`sp` 与 `s0` 至 `s11`。
 - 支持进程主动让出 CPU。
+- 支持时钟中断将正在运行的用户进程从 `RUNNING` 转回 `RUNNABLE`。
+- 支持被抢占进程在原 hart 或其他 hart 恢复用户态执行。
 - 支持进程持锁进入睡眠，并在恢复后重新取得原锁。
 - 支持退出进程以 ZOMBIE 状态完成不返回的上下文切换。
 - 支持进程在不同 hart 之间恢复执行。
@@ -23,7 +25,7 @@
 
 - 不实现 `fork`、`exit`、`wait` 或父子进程回收策略。
 - 不实现第一个用户进程和用户态上下文。
-- 不实现时钟抢占；当前时钟 Trap 只负责 tick 记账。
+- 不实现任意内核态抢占；内核态时钟 Trap 只负责 tick 记账。
 - 不实现文件系统阻塞 I/O、文件描述符或设备轮询。
 - 不访问 `kernel/io`、`user` 或 `mkfs` 私有文件。
 
@@ -31,7 +33,7 @@
 
 - `context.h`：RV64 被调用者保存寄存器上下文布局。
 - `context_switch.S`：真实的 RV64 内核上下文切换。
-- `scheduler.c`：每 hart 调度状态、轮转选择、让出和结束当前执行上下文。
+- `scheduler.c`：每 hart 调度状态、轮转选择、主动让出、用户态抢占和结束当前执行上下文。
 - `scheduler_internal.h`：A 私有的进程准备、单步调度和测试观测接口。
 
 ## 对外提供哪些接口
@@ -47,6 +49,8 @@
 - `scheduler_prepare_process` 在进程进入 `RUNNABLE` 前建立首个内核上下文。
 - `scheduler_run_once` 执行一个可测试的调度周期。
 - `scheduler_register_context_hooks` 注册用户 Trap 的系统调用上下文迁移挂钩。
+- `scheduler_preempt_current` 在用户时钟 Trap 中执行不附带系统调用上下文的抢占交接。
+- `scheduler_preemption_count` 提供每 hart 抢占计数，仅供 A 的测试观测使用。
 - `scheduler_sleep_current` 执行外部锁到 PCB 锁的原子交接，并在恢复后重新取得外部锁。
 - `scheduler_finish_current` 将当前执行上下文交还调度器并进入 `ZOMBIE`。
 - `scheduler_finish_current_locked` 在持有进程等待锁时完成退出交接并唤醒父进程。
@@ -69,6 +73,9 @@
 9. 睡眠进程恢复时先释放调度器交接的 PCB 锁，再重新取得外部锁，最后返回调用方。
 10. 退出路径使用同样的锁交接进入 ZOMBIE；它不会恢复到退出进程，也不会提前释放其内核栈。
 11. 进程让出或睡眠前暂停当前系统调用上下文，恢复执行后按当前 hart 重新绑定；退出时直接丢弃上下文。
+12. 用户态抢占入口要求硬件中断已关闭、未持有自旋锁且中断禁用嵌套深度为零；违反任一条件必须 fail-stop。
+13. 活动系统调用上下文不得走时钟抢占入口；系统调用期间发生的内核态时钟 Trap 只记账，不切换执行流。
+14. 被抢占进程恢复到用户 Trap 返回路径前必须再次保持硬件中断关闭，随后由 `sret` 恢复用户中断状态。
 
 ## 依赖 B 的哪些接口
 
@@ -80,6 +87,7 @@
 ```powershell
 make -C boot test-scheduler
 make -C boot test-process-lifecycle
+make -C boot test-preemption
 ```
 
 正向测试验证：
@@ -95,6 +103,9 @@ make -C boot test-process-lifecycle
 - 父进程等待与子进程退出之间不会丢失唤醒。
 - 睡眠进程恢复时重新持有调用方锁。
 - 所有内核栈和地址空间资源完整归还。
+- 4 个无主动让出的 U-mode CPU 密集进程占满 4 个 hart 时，第 5 个控制进程只能依靠时钟抢占获得 CPU。
+- 被抢占进程跨 hart 恢复后，Trap frame、用户页表和用户寄存器保持不变。
+- 用户态抢占计数递增，而仅在内核态处理时钟不会产生抢占计数。
 
 反向测试验证：
 
@@ -103,11 +114,14 @@ make -C boot test-process-lifecycle
 - 没有当前进程时不得让出。
 - 持有其他自旋锁时不得让出。
 - 进程入口意外返回必须失败停止。
+- 没有当前进程、硬件中断仍开启或附着系统调用上下文时不得执行抢占交接。
+- 关闭用户时钟后，CPU 密集进程必须使控制进程保持饥饿，证明正向用例不是依靠主动让出通过。
 
 ## 验收标准
 
 - 生产镜像包含全部调度器公共符号且不存在未解析符号。
 - QEMU 4-hart 正向测试退出码为 0。
+- 用户态抢占正向镜像必须通过多轮 4-hart 压力复跑。
 - 故障注入镜像必须以非零状态退出。
 - 所有非法状态测试都必须稳定停机而不是继续运行。
 - 既有 boot、memory、vm、sync、interrupt、trap、syscall 和 process 测试保持通过。

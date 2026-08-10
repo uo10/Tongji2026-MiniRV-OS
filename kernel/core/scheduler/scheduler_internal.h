@@ -22,6 +22,8 @@ void scheduler_prepare_process(
 
 int scheduler_run_once(void);
 
+void scheduler_preempt_current(void);
+
 void scheduler_sleep_current(
     void *channel,
     struct spinlock *lock);
@@ -35,5 +37,6 @@ void scheduler_finish_current_locked(
     struct spinlock *lock);
 
 u64 scheduler_switch_count(u32 hart_id);
+u64 scheduler_preemption_count(u32 hart_id);
 
 #endif

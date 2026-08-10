@@ -16,6 +16,7 @@ struct scheduler_cpu_state {
   u32 next_process_index;
   u32 interrupts_enabled_before_dispatch;
   u64 switch_count;
+  u64 preemption_count;
 };
 
 static volatile u32 scheduler_initialized;
@@ -158,6 +159,7 @@ void scheduler_system_init(void)
     cpu->next_process_index = hart_id % capacity;
     cpu->interrupts_enabled_before_dispatch = 0;
     cpu->switch_count = 0;
+    cpu->preemption_count = 0;
   }
 
   scheduler_suspend_hook =
@@ -274,8 +276,7 @@ void scheduler_run(void)
   }
 }
 
-SCHEDULER_PUBLIC
-void scheduler_yield(void)
+static void reschedule_current(int is_preemption)
 {
   struct scheduler_cpu_state *cpu =
       require_current_cpu();
@@ -284,11 +285,22 @@ void scheduler_yield(void)
 
   if (cpu->dispatching == 0 ||
       spinlock_held_count() != 0 ||
-      interrupt_disable_depth() != 0) {
+      interrupt_disable_depth() != 0 ||
+      (is_preemption != 0 &&
+       interrupt_is_enabled() != 0)) {
     scheduler_fail_stop();
   }
 
   attached_context = suspend_attached_context();
+  if (is_preemption != 0 &&
+      attached_context != (void *)0) {
+    scheduler_fail_stop();
+  }
+
+  if (is_preemption != 0) {
+    ++cpu->preemption_count;
+  }
+
   process = process_scheduler_depart_current(
       PROCESS_RUNNABLE,
       (void *)0,
@@ -298,6 +310,21 @@ void scheduler_yield(void)
       &cpu->context);
   resume_attached_context(attached_context);
   process_scheduler_unlock_current(process);
+
+  if (is_preemption != 0) {
+    (void)riscv_interrupt_disable();
+  }
+}
+
+SCHEDULER_PUBLIC
+void scheduler_yield(void)
+{
+  reschedule_current(0);
+}
+
+void scheduler_preempt_current(void)
+{
+  reschedule_current(1);
 }
 
 void scheduler_sleep_current(
@@ -397,4 +424,15 @@ u64 scheduler_switch_count(u32 hart_id)
 
   riscv_memory_fence();
   return scheduler_cpu_states[hart_id].switch_count;
+}
+
+u64 scheduler_preemption_count(u32 hart_id)
+{
+  if (scheduler_initialized == 0 ||
+      hart_id >= MINIRV_BOOT_MAX_HARTS) {
+    scheduler_fail_stop();
+  }
+
+  riscv_memory_fence();
+  return scheduler_cpu_states[hart_id].preemption_count;
 }

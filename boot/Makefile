@@ -95,6 +95,16 @@ USER_TRAP_INVALID_RETURN_ELF := \
 	$(BUILD_DIR)/user-trap-invalid-return.elf
 USER_TRAP_ILLEGAL_INSTRUCTION_ELF := \
 	$(BUILD_DIR)/user-trap-illegal-instruction.elf
+PREEMPTION_SMOKE_ELF := $(BUILD_DIR)/preemption-smoke.elf
+PREEMPTION_NEGATIVE_ELF := $(BUILD_DIR)/preemption-negative.elf
+PREEMPTION_NO_CURRENT_ELF := \
+	$(BUILD_DIR)/preemption-no-current.elf
+PREEMPTION_ENABLED_INTERRUPTS_ELF := \
+	$(BUILD_DIR)/preemption-enabled-interrupts.elf
+PREEMPTION_ATTACHED_CONTEXT_ELF := \
+	$(BUILD_DIR)/preemption-attached-context.elf
+PREEMPTION_TIMER_DISABLED_ELF := \
+	$(BUILD_DIR)/preemption-timer-disabled.elf
 
 USER_TRAP_COMMON_OBJECTS := \
 	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
@@ -107,6 +117,18 @@ USER_TRAP_COMMON_OBJECTS := \
 	$(BUILD_DIR)/scheduler.o \
 	$(BUILD_DIR)/scheduler_context.o \
 	$(BUILD_DIR)/user_trap_program.o
+
+PREEMPTION_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+	$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/interrupt.o \
+	$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+	$(BUILD_DIR)/user_trap.o \
+	$(BUILD_DIR)/user_trap_vector.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
+	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/scheduler_context.o \
+	$(BUILD_DIR)/preemption_program.o
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -122,14 +144,16 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 .PHONY: all test test-boot test-memory test-vm test-sync \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler test-user-trap
+	test-process-lifecycle test-scheduler test-user-trap \
+	test-preemption
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler test-user-trap
+	test-process-lifecycle test-scheduler test-user-trap \
+	test-preemption
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -234,6 +258,27 @@ test-user-trap: $(PRODUCTION_ELF) $(USER_TRAP_SMOKE_ELF) \
 		-InvalidReturnElf "$(USER_TRAP_INVALID_RETURN_ELF)" \
 		-IllegalInstructionElf \
 		"$(USER_TRAP_ILLEGAL_INSTRUCTION_ELF)"
+
+test-preemption: $(PRODUCTION_ELF) $(PREEMPTION_SMOKE_ELF) \
+		$(PREEMPTION_NEGATIVE_ELF) \
+		$(PREEMPTION_NO_CURRENT_ELF) \
+		$(PREEMPTION_ENABLED_INTERRUPTS_ELF) \
+		$(PREEMPTION_ATTACHED_CONTEXT_ELF) \
+		$(PREEMPTION_TIMER_DISABLED_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/scheduler/tests/run_preemption_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(PREEMPTION_SMOKE_ELF)" \
+		-NegativeElf "$(PREEMPTION_NEGATIVE_ELF)" \
+		-NoCurrentElf "$(PREEMPTION_NO_CURRENT_ELF)" \
+		-EnabledInterruptsElf \
+		"$(PREEMPTION_ENABLED_INTERRUPTS_ELF)" \
+		-AttachedContextElf \
+		"$(PREEMPTION_ATTACHED_CONTEXT_ELF)" \
+		-TimerDisabledElf \
+		"$(PREEMPTION_TIMER_DISABLED_ELF)"
 
 test-syscall: $(PRODUCTION_ELF) $(SYSCALL_SMOKE_ELF) \
 		$(SYSCALL_NEGATIVE_ELF) $(SYSCALL_UNINITIALIZED_ELF) \
@@ -381,6 +426,7 @@ $(BUILD_DIR)/user_trap.o: ../kernel/core/trap/user_trap.c \
 		../kernel/core/trap/trap_internal.h \
 		include/linker_symbols.h \
 		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/core/process/process_internal.h \
 		../kernel/core/scheduler/scheduler_internal.h \
 		../kernel/core/sync/sync_internal.h \
@@ -480,6 +526,89 @@ $(BUILD_DIR)/user_trap_illegal_instruction.o: \
 	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
 		-DMINIRV_USER_TRAP_TEST_ILLEGAL_INSTRUCTION \
 		-c $< -o $@
+
+$(BUILD_DIR)/preemption_program.o: \
+		../kernel/core/scheduler/tests/preemption_program.S | \
+		$(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/preemption_smoke.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/preemption_negative.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-DMINIRV_PREEMPTION_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/preemption_no_current.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-DMINIRV_PREEMPTION_TEST_NO_CURRENT -c $< -o $@
+
+$(BUILD_DIR)/preemption_enabled_interrupts.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-DMINIRV_PREEMPTION_TEST_ENABLED_INTERRUPTS -c $< -o $@
+
+$(BUILD_DIR)/preemption_attached_context.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-DMINIRV_PREEMPTION_TEST_ATTACHED_CONTEXT -c $< -o $@
+
+$(BUILD_DIR)/preemption_timer_disabled.o: \
+		../kernel/core/scheduler/tests/preemption_smoke.c \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PREEMPTION_TEST_HARTS=4 \
+		-DMINIRV_PREEMPTION_TEST_TIMER_DISABLED -c $< -o $@
 
 $(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
 		../kernel/core/syscall/syscall_internal.h \
@@ -1751,3 +1880,42 @@ $(USER_TRAP_ILLEGAL_INSTRUCTION_ELF): \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(USER_TRAP_COMMON_OBJECTS) \
 		$(BUILD_DIR)/user_trap_illegal_instruction.o -o $@
+
+$(PREEMPTION_SMOKE_ELF): $(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_smoke.o -o $@
+
+$(PREEMPTION_NEGATIVE_ELF): $(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_negative.o -o $@
+
+$(PREEMPTION_NO_CURRENT_ELF): $(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_no_current.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_no_current.o -o $@
+
+$(PREEMPTION_ENABLED_INTERRUPTS_ELF): \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_enabled_interrupts.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_enabled_interrupts.o -o $@
+
+$(PREEMPTION_ATTACHED_CONTEXT_ELF): \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_attached_context.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_attached_context.o -o $@
+
+$(PREEMPTION_TIMER_DISABLED_ELF): \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_timer_disabled.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PREEMPTION_COMMON_OBJECTS) \
+		$(BUILD_DIR)/preemption_timer_disabled.o -o $@

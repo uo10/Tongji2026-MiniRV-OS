@@ -1,14 +1,15 @@
 # kernel/core/trap
 
 - 模块负责人：A
-- 当前状态：内核 Trap、用户 Trap、系统调用入口和用户态返回路径已实现
-- 当前分支：`feat/a-user-trap`
+- 当前状态：内核 Trap、用户 Trap、系统调用入口、用户态返回与时钟抢占交接已实现
+- 当前分支：`feat/a-preemption`
 
 ## 模块职责
 
 - 保存和恢复内核态与用户态通用寄存器。
 - 记录 `scause`、`sepc`、`stval` 和 `sstatus`。
 - 分发 Supervisor 软件中断、外部中断和用户 `ecall`。
+- 将来自 U-mode 的 Supervisor 时钟中断交给调度器执行抢占。
 - 在内核页表与用户页表之间安全切换。
 - 校验用户入口、用户栈、trampoline 和 Trap frame 映射后执行 `sret`。
 
@@ -27,6 +28,8 @@
 - 用户 Trap 入口先在用户页表下保存寄存器，再恢复内核 `sp`、`tp`、`gp` 并切换到内核 `satp`。
 - 用户返回先设置用户 `sepc`、`sstatus` 和 `stvec`，在 trampoline 中切换到用户 `satp`，恢复寄存器后执行 `sret`。
 - 用户 `ecall` 将 `a0` 至 `a5` 和 `a7` 交给系统调用核心，返回值写回用户 `a0`，`sepc` 前进 4 字节。
+- 用户时钟 Trap 先完成 tick 记账，再调用调度器保存内核返回路径并将进程改回 `RUNNABLE`；恢复后继续使用原 Trap frame 返回用户态。
+- 内核态时钟 Trap 只完成 tick 记账，不在任意内核临界区触发调度。
 - 未知内核异常、用户非法指令、错误映射和非法调用上下文均进入关闭中断的 fail-stop。
 
 ## 已实现的公共接口
@@ -54,6 +57,7 @@
 - `trap_return_to_user` 要求存在当前进程、未持有自旋锁且中断嵌套深度为零。
 - 用户 Trap 初始阶段保持中断关闭；仅在系统调用处理函数执行期间允许内核中断。
 - 系统调用中的 `yield`、睡眠和退出由调度器挂钩暂停、恢复或丢弃当前 Trap frame 内的系统调用上下文。
+- 用户时钟抢占发生在系统调用分发之外，入口保持中断关闭且不得附着活动系统调用上下文。
 
 ## 依赖 B 的哪些接口
 
@@ -77,4 +81,5 @@
 ```powershell
 make -C boot test-trap
 make -C boot test-user-trap
+make -C boot test-preemption
 ```

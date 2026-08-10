@@ -1,14 +1,15 @@
 # kernel/core/interrupt
 
 - 模块负责人：A
-- 当前状态：机器时钟桥接、Supervisor tick 与 PLIC 基础已实现
-- 后续建议分支：`feat/a-interrupt`
+- 当前状态：机器时钟桥接、Supervisor tick、用户态抢占时钟与 PLIC 基础已实现
+- 当前分支：`feat/a-preemption`
 
 ## 模块职责
 
 - 初始化时钟中断和 PLIC。
 - 维护中断开关状态。
 - 为 Trap 分发提供硬件中断基础。
+- 为用户 Trap 的抢占决策提供每 hart 周期 tick。
 
 ## 模块不负责什么
 
@@ -22,6 +23,8 @@
 - M Mode 为每个 hart 配置独立 `mtimecmp` 和 `mscratch`。
 - 机器时钟向量重新装载比较值，并通过 SSIP 转发给 S Mode。
 - S Mode 清除 SSIP 后更新每 hart tick 计数。
+- 同一个时钟处理函数只负责确认中断和记账；是否抢占由 Trap 根据原特权级决定。
+- 来自 U-mode 的时钟 Trap 在记账后进入调度器，来自 S-mode 的时钟 Trap 不切换执行流。
 - PLIC 使用 QEMU virt 的 Supervisor context：`2 * hart_id + 1`。
 - PLIC 初始化全部有效中断源优先级，并按 hart 管理 enable、threshold、claim 和 complete。
 - 重复初始化、非法 PLIC source 和错误初始化顺序进入 fail-stop。
@@ -48,6 +51,7 @@
 ## 验收标准
 
 - 4 hart 必须分别收到并处理至少三个真实周期中断。
+- 4 hart 用户进程必须能够被真实周期时钟抢占；关闭用户时钟后对应饥饿见证必须稳定成立。
 - 每个 hart 的 PLIC enable context 必须可以独立启停中断源。
 - 无待处理中断时 PLIC claim 必须返回 `0`。
 - 非法 PLIC source 必须进入 fail-stop。
@@ -60,4 +64,5 @@
 
 ```powershell
 make -C boot test-interrupt
+make -C boot test-preemption
 ```
