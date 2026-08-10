@@ -4,13 +4,8 @@
 #include "../../include/api/core/sync.h"
 #include "../../include/base/types.h"
 
-#define MINIRV_SYNC_NO_OWNER ((u32)~0U)
-
-struct spinlock {
-  volatile u32 locked;
-  u32 owner_hart;
-  const char *name;
-};
+#define MINIRV_SYNC_NO_OWNER ((i32)-1)
+#define MINIRV_SLEEPLOCK_NO_OWNER ((process_id_t)-1)
 
 void sync_cpu_init(void);
 

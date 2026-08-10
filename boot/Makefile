@@ -19,6 +19,18 @@ SYNC_SMOKE_ELF := $(BUILD_DIR)/sync-smoke.elf
 SYNC_NEGATIVE_ELF := $(BUILD_DIR)/sync-negative.elf
 SYNC_DOUBLE_ACQUIRE_ELF := $(BUILD_DIR)/sync-double-acquire.elf
 SYNC_WRONG_RELEASE_ELF := $(BUILD_DIR)/sync-wrong-release.elf
+SLEEPLOCK_SMOKE_ELF := $(BUILD_DIR)/sleeplock-smoke.elf
+SLEEPLOCK_NEGATIVE_ELF := $(BUILD_DIR)/sleeplock-negative.elf
+SLEEPLOCK_UNINITIALIZED_ELF := \
+	$(BUILD_DIR)/sleeplock-uninitialized.elf
+SLEEPLOCK_NO_PROCESS_ELF := $(BUILD_DIR)/sleeplock-no-process.elf
+SLEEPLOCK_RECURSIVE_ELF := $(BUILD_DIR)/sleeplock-recursive.elf
+SLEEPLOCK_UNLOCKED_RELEASE_ELF := \
+	$(BUILD_DIR)/sleeplock-unlocked-release.elf
+SLEEPLOCK_WRONG_OWNER_ELF := \
+	$(BUILD_DIR)/sleeplock-wrong-owner.elf
+SLEEPLOCK_WITH_SPINLOCK_ELF := \
+	$(BUILD_DIR)/sleeplock-with-spinlock.elf
 INTERRUPT_SMOKE_ELF := $(BUILD_DIR)/interrupt-smoke.elf
 INTERRUPT_NEGATIVE_ELF := $(BUILD_DIR)/interrupt-negative.elf
 INTERRUPT_INVALID_SOURCE_ELF := \
@@ -86,12 +98,14 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
+	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler
 
 all: $(PRODUCTION_ELF)
 
-test: test-boot test-memory test-vm test-sync test-interrupt \
+test: test-boot test-memory test-vm test-sync test-sleeplock \
+	test-interrupt \
 	test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler
 
@@ -137,6 +151,26 @@ test-sync: $(PRODUCTION_ELF) $(SYNC_SMOKE_ELF) \
 		-NegativeElf "$(SYNC_NEGATIVE_ELF)" \
 		-DoubleAcquireElf "$(SYNC_DOUBLE_ACQUIRE_ELF)" \
 		-WrongReleaseElf "$(SYNC_WRONG_RELEASE_ELF)"
+
+test-sleeplock: $(PRODUCTION_ELF) $(SLEEPLOCK_SMOKE_ELF) \
+		$(SLEEPLOCK_NEGATIVE_ELF) $(SLEEPLOCK_UNINITIALIZED_ELF) \
+		$(SLEEPLOCK_NO_PROCESS_ELF) $(SLEEPLOCK_RECURSIVE_ELF) \
+		$(SLEEPLOCK_UNLOCKED_RELEASE_ELF) \
+		$(SLEEPLOCK_WRONG_OWNER_ELF) \
+		$(SLEEPLOCK_WITH_SPINLOCK_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/sync/tests/run_sleeplock_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(SLEEPLOCK_SMOKE_ELF)" \
+		-NegativeElf "$(SLEEPLOCK_NEGATIVE_ELF)" \
+		-UninitializedElf "$(SLEEPLOCK_UNINITIALIZED_ELF)" \
+		-NoProcessElf "$(SLEEPLOCK_NO_PROCESS_ELF)" \
+		-RecursiveElf "$(SLEEPLOCK_RECURSIVE_ELF)" \
+		-UnlockedReleaseElf "$(SLEEPLOCK_UNLOCKED_RELEASE_ELF)" \
+		-WrongOwnerElf "$(SLEEPLOCK_WRONG_OWNER_ELF)" \
+		-WithSpinlockElf "$(SLEEPLOCK_WITH_SPINLOCK_ELF)"
 
 test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
 		$(INTERRUPT_NEGATIVE_ELF) $(INTERRUPT_INVALID_SOURCE_ELF)
@@ -274,6 +308,13 @@ $(BUILD_DIR)/spinlock.o: ../kernel/core/sync/spinlock.c \
 		../kernel/include/api/core/sync.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/sleeplock.o: ../kernel/core/sync/sleeplock.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/interrupt.o: ../kernel/core/interrupt/interrupt.c \
 		../kernel/core/interrupt/interrupt_internal.h \
 		include/boot_config.h \
@@ -401,6 +442,118 @@ $(BUILD_DIR)/sync_wrong_release.o: \
 		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_SYNC_TEST_HARTS=4 \
 		-DMINIRV_SYNC_TEST_WRONG_RELEASE -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_smoke.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/sleeplock_negative.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_uninitialized.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_UNINITIALIZED -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_no_process.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_NO_PROCESS -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_recursive.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_RECURSIVE -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_unlocked_release.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_UNLOCKED_RELEASE -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_wrong_owner.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_WRONG_OWNER -c $< -o $@
+
+$(BUILD_DIR)/sleeplock_with_spinlock.o: \
+		../kernel/core/sync/tests/sleeplock_smoke.c \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/sync.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_SLEEPLOCK_TEST_HARTS=4 \
+		-DMINIRV_SLEEPLOCK_TEST_WITH_SPINLOCK -c $< -o $@
 
 $(BUILD_DIR)/interrupt_test_vector.o: \
 		../kernel/core/interrupt/tests/interrupt_test_vector.S | \
@@ -794,7 +947,8 @@ $(BUILD_DIR)/scheduler_returned_entry.o: \
 
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
 		$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
 		$(BUILD_DIR)/scheduler.o \
@@ -803,7 +957,8 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
-		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
 		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o \
 		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
@@ -879,6 +1034,118 @@ $(SYNC_WRONG_RELEASE_ELF): $(BUILD_DIR)/entry.o \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/sync_wrong_release.o -o $@
+
+$(SLEEPLOCK_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_smoke.o -o $@
+
+$(SLEEPLOCK_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_negative.o -o $@
+
+$(SLEEPLOCK_UNINITIALIZED_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_uninitialized.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_uninitialized.o -o $@
+
+$(SLEEPLOCK_NO_PROCESS_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_no_process.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_no_process.o -o $@
+
+$(SLEEPLOCK_RECURSIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_recursive.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_recursive.o -o $@
+
+$(SLEEPLOCK_UNLOCKED_RELEASE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_unlocked_release.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_unlocked_release.o -o $@
+
+$(SLEEPLOCK_WRONG_OWNER_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_wrong_owner.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_wrong_owner.o -o $@
+
+$(SLEEPLOCK_WITH_SPINLOCK_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_with_spinlock.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/sleeplock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/sleeplock_with_spinlock.o -o $@
 
 $(INTERRUPT_SMOKE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \

@@ -150,8 +150,8 @@ void spinlock_init(struct spinlock *lock, const char *name)
   }
 
   lock->locked = 0;
-  lock->owner_hart = MINIRV_SYNC_NO_OWNER;
   lock->name = name;
+  lock->owner_cpu = MINIRV_SYNC_NO_OWNER;
   riscv_memory_fence();
 }
 
@@ -166,7 +166,7 @@ int spinlock_holding(struct spinlock *lock)
 
   hart_id = (u32)riscv_read_hart_id();
   return lock->locked != 0 &&
-         lock->owner_hart == hart_id;
+         lock->owner_cpu == (i32)hart_id;
 }
 
 SYNC_PUBLIC
@@ -190,7 +190,8 @@ void spinlock_acquire(struct spinlock *lock)
   }
 
   state = current_cpu_state();
-  lock->owner_hart = (u32)riscv_read_hart_id();
+  lock->owner_cpu =
+      (i32)riscv_read_hart_id();
 
   if (state->held_spinlocks == (u32)~0U) {
     sync_fail_stop();
@@ -214,7 +215,7 @@ void spinlock_release(struct spinlock *lock)
     sync_fail_stop();
   }
 
-  lock->owner_hart = MINIRV_SYNC_NO_OWNER;
+  lock->owner_cpu = MINIRV_SYNC_NO_OWNER;
   --state->held_spinlocks;
   atomic_lock_clear(&lock->locked);
   interrupt_pop_restore();
