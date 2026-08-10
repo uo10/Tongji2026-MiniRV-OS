@@ -207,6 +207,34 @@ void syscall_context_resume(struct syscall_context *context)
   interrupt_pop_restore();
 }
 
+void syscall_context_discard(void)
+{
+  struct syscall_cpu_state *state;
+  struct syscall_context *context;
+  u32 hart_id;
+
+  interrupt_push_disable();
+  state = current_cpu_state();
+  context = state->context;
+  if (context == (struct syscall_context *)0) {
+    interrupt_pop_restore();
+    return;
+  }
+
+  hart_id = current_hart_id();
+  if (context->active == 0 ||
+      context->attached_hart != hart_id) {
+    syscall_fail_stop();
+  }
+
+  state->context = (struct syscall_context *)0;
+  context->active = 0;
+  context->dispatching = 0;
+  context->attached_hart = MINIRV_SYSCALL_NO_HART;
+  riscv_memory_fence();
+  interrupt_pop_restore();
+}
+
 void syscall_context_end(void)
 {
   struct syscall_cpu_state *state;
@@ -229,6 +257,12 @@ void syscall_context_end(void)
   context->attached_hart = MINIRV_SYSCALL_NO_HART;
   riscv_memory_fence();
   interrupt_pop_restore();
+}
+
+int syscall_context_system_ready(void)
+{
+  riscv_memory_fence();
+  return syscall_initialized != 0;
 }
 
 SYSCALL_PUBLIC

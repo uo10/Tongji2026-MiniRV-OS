@@ -6,6 +6,15 @@
 struct process;
 struct spinlock;
 
+typedef void *(*scheduler_context_suspend_hook_t)(void);
+typedef void (*scheduler_context_resume_hook_t)(void *context);
+typedef void (*scheduler_context_discard_hook_t)(void);
+
+void scheduler_register_context_hooks(
+    scheduler_context_suspend_hook_t suspend_hook,
+    scheduler_context_resume_hook_t resume_hook,
+    scheduler_context_discard_hook_t discard_hook);
+
 void scheduler_prepare_process(
     struct process *process,
     scheduler_process_entry_t entry,

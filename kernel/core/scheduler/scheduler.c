@@ -21,6 +21,12 @@ struct scheduler_cpu_state {
 static volatile u32 scheduler_initialized;
 static struct scheduler_cpu_state
     scheduler_cpu_states[MINIRV_BOOT_MAX_HARTS];
+static scheduler_context_suspend_hook_t
+    scheduler_suspend_hook;
+static scheduler_context_resume_hook_t
+    scheduler_resume_hook;
+static scheduler_context_discard_hook_t
+    scheduler_discard_hook;
 
 __attribute__((noreturn))
 static void scheduler_fail_stop(void)
@@ -73,6 +79,38 @@ static void clear_context(struct scheduler_context *context)
   context->saved_register_11 = 0;
 }
 
+static void *suspend_attached_context(void)
+{
+  if (scheduler_suspend_hook ==
+      (scheduler_context_suspend_hook_t)0) {
+    return (void *)0;
+  }
+
+  return scheduler_suspend_hook();
+}
+
+static void resume_attached_context(void *context)
+{
+  if (context == (void *)0) {
+    return;
+  }
+
+  if (scheduler_resume_hook ==
+      (scheduler_context_resume_hook_t)0) {
+    scheduler_fail_stop();
+  }
+
+  scheduler_resume_hook(context);
+}
+
+static void discard_attached_context(void)
+{
+  if (scheduler_discard_hook !=
+      (scheduler_context_discard_hook_t)0) {
+    scheduler_discard_hook();
+  }
+}
+
 __attribute__((noreturn))
 static void scheduler_process_bootstrap(void)
 {
@@ -122,8 +160,44 @@ void scheduler_system_init(void)
     cpu->switch_count = 0;
   }
 
+  scheduler_suspend_hook =
+      (scheduler_context_suspend_hook_t)0;
+  scheduler_resume_hook =
+      (scheduler_context_resume_hook_t)0;
+  scheduler_discard_hook =
+      (scheduler_context_discard_hook_t)0;
+
   riscv_memory_fence();
   scheduler_initialized = 1;
+}
+
+void scheduler_register_context_hooks(
+    scheduler_context_suspend_hook_t suspend_hook,
+    scheduler_context_resume_hook_t resume_hook,
+    scheduler_context_discard_hook_t discard_hook)
+{
+  struct scheduler_cpu_state *cpu =
+      require_current_cpu();
+
+  if (current_hart_id() != 0 ||
+      cpu->dispatching != 0 ||
+      process_current() != (struct process *)0 ||
+      suspend_hook == (scheduler_context_suspend_hook_t)0 ||
+      resume_hook == (scheduler_context_resume_hook_t)0 ||
+      discard_hook == (scheduler_context_discard_hook_t)0 ||
+      scheduler_suspend_hook !=
+          (scheduler_context_suspend_hook_t)0 ||
+      scheduler_resume_hook !=
+          (scheduler_context_resume_hook_t)0 ||
+      scheduler_discard_hook !=
+          (scheduler_context_discard_hook_t)0) {
+    scheduler_fail_stop();
+  }
+
+  scheduler_suspend_hook = suspend_hook;
+  scheduler_resume_hook = resume_hook;
+  scheduler_discard_hook = discard_hook;
+  riscv_memory_fence();
 }
 
 void scheduler_prepare_process(
@@ -206,6 +280,7 @@ void scheduler_yield(void)
   struct scheduler_cpu_state *cpu =
       require_current_cpu();
   struct process *process;
+  void *attached_context;
 
   if (cpu->dispatching == 0 ||
       spinlock_held_count() != 0 ||
@@ -213,6 +288,7 @@ void scheduler_yield(void)
     scheduler_fail_stop();
   }
 
+  attached_context = suspend_attached_context();
   process = process_scheduler_depart_current(
       PROCESS_RUNNABLE,
       (void *)0,
@@ -220,6 +296,7 @@ void scheduler_yield(void)
   scheduler_context_switch(
       &process->scheduler_context,
       &cpu->context);
+  resume_attached_context(attached_context);
   process_scheduler_unlock_current(process);
 }
 
@@ -230,6 +307,7 @@ void scheduler_sleep_current(
   struct scheduler_cpu_state *cpu =
       require_current_cpu();
   struct process *process;
+  void *attached_context;
 
   if (cpu->dispatching == 0 ||
       channel == (void *)0 ||
@@ -240,6 +318,7 @@ void scheduler_sleep_current(
     scheduler_fail_stop();
   }
 
+  attached_context = suspend_attached_context();
   process =
       process_scheduler_depart_current_releasing_lock(
           PROCESS_SLEEPING,
@@ -251,6 +330,7 @@ void scheduler_sleep_current(
       &cpu->context);
   process_scheduler_unlock_current(process);
   spinlock_acquire(lock);
+  resume_attached_context(attached_context);
 }
 
 __attribute__((noreturn))
@@ -266,6 +346,7 @@ void scheduler_finish_current(i32 status)
     scheduler_fail_stop();
   }
 
+  discard_attached_context();
   process = process_scheduler_depart_current(
       PROCESS_ZOMBIE,
       (void *)0,
@@ -293,6 +374,7 @@ void scheduler_finish_current_locked(
     scheduler_fail_stop();
   }
 
+  discard_attached_context();
   process =
       process_scheduler_depart_current_releasing_lock(
           PROCESS_ZOMBIE,

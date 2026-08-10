@@ -48,11 +48,11 @@ static vaddr_t align_up_page(vaddr_t address)
 
 static int address_range_valid(vaddr_t start, usize length)
 {
-  if (start >= VM_SV39_MAX_USER_ADDRESS) {
+  if (start >= VM_USER_ADDRESS_LIMIT) {
     return 0;
   }
 
-  return length <= VM_SV39_MAX_USER_ADDRESS - start;
+  return length <= VM_USER_ADDRESS_LIMIT - start;
 }
 
 static u64 pte_from_physical(paddr_t physical_address)
@@ -192,6 +192,11 @@ i32 address_space_map_page(struct address_space *space,
     return MINIRV_EINVAL;
   }
 
+  if ((permissions & VM_PAGE_USER) != 0 &&
+      virtual_address >= VM_USER_ADDRESS_LIMIT) {
+    return MINIRV_EINVAL;
+  }
+
   pte_permissions = pte_permissions_from_vm(permissions);
   if ((pte_permissions & PTE_LEAF_MASK) == 0) {
     return MINIRV_EINVAL;
@@ -222,11 +227,18 @@ i32 address_space_map_page(struct address_space *space,
   return MINIRV_OK;
 }
 
-static i32 unmap_owned_page(struct address_space *space,
-                            vaddr_t virtual_address)
+i32 address_space_unmap_page(struct address_space *space,
+                             vaddr_t virtual_address)
 {
-  page_table_entry_t *entry =
-      page_table_walk(space->root, virtual_address, 0);
+  page_table_entry_t *entry;
+
+  if (space == (struct address_space *)0 ||
+      space->root == (page_table_entry_t *)0 ||
+      (virtual_address & (MINIRV_PAGE_SIZE - 1ULL)) != 0) {
+    return MINIRV_EINVAL;
+  }
+
+  entry = page_table_walk(space->root, virtual_address, 0);
 
   if (entry == (page_table_entry_t *)0 ||
       (*entry & PTE_VALID) == 0 ||
@@ -280,7 +292,8 @@ i32 address_space_allocate_user(struct address_space *space,
       }
 
       while (rollback < mapped) {
-        (void)unmap_owned_page(space, virtual_address + rollback);
+        (void)address_space_unmap_page(
+            space, virtual_address + rollback);
         rollback += MINIRV_PAGE_SIZE;
       }
 
@@ -623,6 +636,15 @@ void vm_system_init(void)
       MINIRV_MEMORY_PHYSICAL_END,
       VM_PAGE_READ | VM_PAGE_WRITE);
 
+  if (address_space_map_page(
+          &kernel_address_space,
+          VM_TRAMPOLINE_ADDRESS,
+          (paddr_t)(vaddr_t)__trampoline_start,
+          VM_PAGE_READ | VM_PAGE_EXECUTE,
+          0) != MINIRV_OK) {
+    vm_fail_stop();
+  }
+
   require_kernel_mapping(
       QEMU_CLINT_START,
       QEMU_CLINT_START + QEMU_CLINT_SIZE,
@@ -646,19 +668,7 @@ void vm_system_init(void)
 
 void vm_cpu_init(void)
 {
-  u64 root_physical;
-  u64 satp;
-
-  if (vm_initialized == 0 ||
-      kernel_address_space.root == (page_table_entry_t *)0) {
-    vm_fail_stop();
-  }
-
-  root_physical = (u64)(paddr_t)(vaddr_t)kernel_address_space.root;
-  satp = (VM_SV39_MODE << SATP_MODE_SHIFT) |
-         (root_physical >> SV39_PAGE_SHIFT);
-
-  riscv_write_satp(satp);
+  riscv_write_satp(vm_kernel_satp());
   riscv_flush_tlb_all();
 }
 
@@ -666,6 +676,34 @@ void vm_cpu_disable(void)
 {
   riscv_write_satp(0);
   riscv_flush_tlb_all();
+}
+
+u64 address_space_satp(const struct address_space *space)
+{
+  u64 root_physical;
+
+  if (space == (const struct address_space *)0 ||
+      space->root == (page_table_entry_t *)0 ||
+      ((vaddr_t)space->root &
+       (MINIRV_PAGE_SIZE - 1ULL)) != 0) {
+    vm_fail_stop();
+  }
+
+  root_physical =
+      (u64)(paddr_t)(vaddr_t)space->root;
+  return (VM_SV39_MODE << SATP_MODE_SHIFT) |
+         (root_physical >> SV39_PAGE_SHIFT);
+}
+
+u64 vm_kernel_satp(void)
+{
+  if (vm_initialized == 0 ||
+      kernel_address_space.root ==
+          (page_table_entry_t *)0) {
+    vm_fail_stop();
+  }
+
+  return address_space_satp(&kernel_address_space);
 }
 
 i32 vm_kernel_query(vaddr_t virtual_address,

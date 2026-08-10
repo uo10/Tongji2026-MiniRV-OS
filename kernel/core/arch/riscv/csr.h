@@ -4,6 +4,7 @@
 #include "../../../include/base/types.h"
 
 #define RISCV_SSTATUS_SIE (1ULL << 1)
+#define RISCV_SSTATUS_SPIE (1ULL << 5)
 #define RISCV_SSTATUS_SPP (1ULL << 8)
 #define RISCV_SIE_SSIE (1ULL << 1)
 #define RISCV_SIE_SEIE (1ULL << 9)
@@ -11,6 +12,8 @@
 #define RISCV_SCAUSE_INTERRUPT (1ULL << 63)
 #define RISCV_SCAUSE_SUPERVISOR_SOFTWARE 1ULL
 #define RISCV_SCAUSE_SUPERVISOR_EXTERNAL 9ULL
+#define RISCV_SCAUSE_ILLEGAL_INSTRUCTION 2ULL
+#define RISCV_SCAUSE_USER_ECALL 8ULL
 
 static inline u64 riscv_read_sstatus(void)
 {
@@ -19,10 +22,22 @@ static inline u64 riscv_read_sstatus(void)
   return value;
 }
 
+static inline void riscv_write_sstatus(u64 value)
+{
+  __asm__ volatile("csrw sstatus, %0" : : "r"(value) : "memory");
+}
+
 static inline u64 riscv_read_hart_id(void)
 {
   u64 value;
   __asm__ volatile("mv %0, tp" : "=r"(value));
+  return value;
+}
+
+static inline u64 riscv_read_global_pointer(void)
+{
+  u64 value;
+  __asm__ volatile("mv %0, gp" : "=r"(value));
   return value;
 }
 
@@ -91,6 +106,11 @@ static inline vaddr_t riscv_read_sepc(void)
   return value;
 }
 
+static inline void riscv_write_sepc(vaddr_t value)
+{
+  __asm__ volatile("csrw sepc, %0" : : "r"(value) : "memory");
+}
+
 static inline vaddr_t riscv_read_stval(void)
 {
   vaddr_t value;
@@ -101,6 +121,25 @@ static inline vaddr_t riscv_read_stval(void)
 static inline void riscv_write_stvec(vaddr_t address)
 {
   __asm__ volatile("csrw stvec, %0" : : "r"(address) : "memory");
+}
+
+static inline vaddr_t riscv_read_stvec(void)
+{
+  vaddr_t value;
+  __asm__ volatile("csrr %0, stvec" : "=r"(value));
+  return value;
+}
+
+static inline u64 riscv_read_sscratch(void)
+{
+  u64 value;
+  __asm__ volatile("csrr %0, sscratch" : "=r"(value));
+  return value;
+}
+
+static inline void riscv_write_sscratch(u64 value)
+{
+  __asm__ volatile("csrw sscratch, %0" : : "r"(value) : "memory");
 }
 
 static inline u64 riscv_read_satp(void)

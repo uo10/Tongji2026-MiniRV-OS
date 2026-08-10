@@ -1,13 +1,14 @@
 # kernel/core/process
 
 - 模块负责人：A
-- 当前状态：PCB、调度阻塞、退出、父进程等待与资源回收已实现
-- 当前分支：`feat/a-process-lifecycle`
+- 当前状态：PCB、调度阻塞、退出、等待、用户 Trap frame 所有权与资源回收已实现
+- 最近扩展分支：`feat/a-user-trap`
 
 ## 模块职责
 
 - 维护固定容量的私有进程表和正数 PID 分配器。
 - 定义 PCB、进程状态、父 PID、每进程内核栈和用户地址空间。
+- 为用户进程保存不透明的 A 私有 Trap frame 页及准备状态。
 - 维护每个 hart 的当前进程绑定。
 - 提供 RUNNABLE、RUNNING、SLEEPING 和 ZOMBIE 基础状态转换。
 - 按睡眠通道实现真实阻塞与无阻塞唤醒。
@@ -57,6 +58,7 @@
 - 创建失败时已获得的资源全部回滚，进程槽恢复为 UNUSED。
 - `process_abort` 仅释放 EMBRYO，`process_reap` 仅释放 ZOMBIE。
 - `process_exit` 保存退出状态并进入 ZOMBIE，不释放当前内核栈或地址空间。
+- 用户 Trap frame 由 Trap 模块建立、由 PCB 持有，并在地址空间销毁后单独释放。
 - `process_wait` 成功复制退出状态后取得子进程回收责任；复制失败时保留 ZOMBIE 供调用方重试。
 - 地址空间和内核栈在 PCB 锁外释放，释放期间槽位保持 REAPING。
 - PCB 只保存不透明 `struct process_io *io`；本分支只允许其为 `NULL`。
@@ -115,4 +117,4 @@ EMBRYO  -> REAPING -> UNUSED
 - B 的 `process_io` 可用后，在 PCB 锁外接入创建、复制和销毁流程。
 - `process_create_first_user` 可用后建立系统回收者，并为退出进程实现子进程重新托管。
 - 在地址空间复制和 I/O 克隆均可用后实现 `process_fork`。
-- 文件系统和用户运行时可用后创建首个用户进程并接入用户 Trap。
+- 文件系统和用户运行时可用后加载 ELF，并通过已完成的用户 Trap 路径创建首个用户进程。

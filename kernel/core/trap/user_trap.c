@@ -1,0 +1,421 @@
+#include "user_trap_internal.h"
+#include "trap_frame.h"
+#include "trap_internal.h"
+#include "../../../boot/include/linker_symbols.h"
+#include "../../include/api/core/memory.h"
+#include "../../include/api/core/syscall.h"
+#include "../../include/api/core/trap.h"
+#include "../../include/base/constants.h"
+#include "../../include/base/error.h"
+#include "../arch/riscv/csr.h"
+#include "../process/process_internal.h"
+#include "../scheduler/scheduler_internal.h"
+#include "../sync/sync_internal.h"
+#include "../syscall/syscall_internal.h"
+#include "../vm/vm_internal.h"
+
+#define TRAP_USER_PUBLIC \
+  __attribute__((section(".text.trap.user.public")))
+
+typedef void (*user_trap_return_function_t)(
+    vaddr_t trap_frame_address,
+    u64 user_satp);
+
+extern void user_trap_vector(void);
+extern void user_trap_return_asm(vaddr_t trap_frame_address,
+                                 u64 user_satp);
+
+static volatile u32 trap_user_initialized;
+
+static void clear_page(void *page)
+{
+  u64 *words = (u64 *)page;
+  usize index;
+
+  for (index = 0;
+       index < MINIRV_PAGE_SIZE / sizeof(u64);
+       ++index) {
+    words[index] = 0;
+  }
+}
+
+static int permissions_include(u64 permissions,
+                               u64 required)
+{
+  return (permissions & required) == required;
+}
+
+static void *suspend_syscall_context(void)
+{
+  return (void *)syscall_context_suspend();
+}
+
+static void resume_syscall_context(void *context)
+{
+  syscall_context_resume((struct syscall_context *)context);
+}
+
+static void discard_syscall_context(void)
+{
+  syscall_context_discard();
+}
+
+static vaddr_t trampoline_alias(vaddr_t physical_symbol)
+{
+  vaddr_t trampoline_start =
+      (vaddr_t)__trampoline_start;
+  vaddr_t trampoline_end =
+      (vaddr_t)__trampoline_code_end;
+
+  if (physical_symbol < trampoline_start ||
+      physical_symbol >= trampoline_end) {
+    trap_fail_stop();
+  }
+
+  return VM_TRAMPOLINE_ADDRESS +
+         (physical_symbol - trampoline_start);
+}
+
+static void validate_trampoline_mapping(void)
+{
+  paddr_t physical_address;
+  u64 permissions;
+
+  if ((vaddr_t)__trampoline_start % MINIRV_PAGE_SIZE != 0 ||
+      (vaddr_t)__trampoline_end -
+              (vaddr_t)__trampoline_start !=
+          MINIRV_PAGE_SIZE ||
+      (vaddr_t)__trampoline_code_end <=
+          (vaddr_t)__trampoline_start ||
+      (vaddr_t)__trampoline_code_end >
+          (vaddr_t)__trampoline_end ||
+      vm_kernel_query(VM_TRAMPOLINE_ADDRESS,
+                      &physical_address,
+                      &permissions) != MINIRV_OK ||
+      physical_address !=
+          (paddr_t)(vaddr_t)__trampoline_start ||
+      permissions != (VM_PAGE_READ | VM_PAGE_EXECUTE)) {
+    trap_fail_stop();
+  }
+
+  (void)trampoline_alias((vaddr_t)user_trap_vector);
+  (void)trampoline_alias((vaddr_t)user_trap_return_asm);
+}
+
+void trap_user_system_init(void)
+{
+  trap_require_system_initialized();
+
+  if (trap_current_cpu_id() != 0 ||
+      trap_user_initialized != 0 ||
+      syscall_context_system_ready() == 0 ||
+      process_current() != (struct process *)0 ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    trap_fail_stop();
+  }
+
+  validate_trampoline_mapping();
+  scheduler_register_context_hooks(
+      suspend_syscall_context,
+      resume_syscall_context,
+      discard_syscall_context);
+
+  riscv_memory_fence();
+  trap_user_initialized = 1;
+}
+
+i32 trap_prepare_process(struct process *process,
+                         vaddr_t entry_address,
+                         vaddr_t stack_pointer)
+{
+  struct user_trap_frame *frame;
+  struct address_space *space;
+  paddr_t physical_address;
+  u64 permissions;
+  i32 result;
+
+  if (trap_user_initialized == 0 ||
+      process == (struct process *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_EMBRYO ||
+      process->address_space ==
+          (struct address_space *)0 ||
+      process->kernel_stack == (void *)0 ||
+      process->kernel_stack_top == 0 ||
+      process->running_hart != MINIRV_PROCESS_NO_HART ||
+      process->scheduler_context_ready != 0 ||
+      process->user_trap_ready != 0 ||
+      process->user_trap_frame_page != (void *)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EBUSY;
+  }
+
+  space = process->address_space;
+  if (entry_address >= VM_USER_ADDRESS_LIMIT ||
+      (entry_address & 1ULL) != 0 ||
+      stack_pointer == 0 ||
+      stack_pointer > VM_USER_ADDRESS_LIMIT ||
+      (stack_pointer & 0xFULL) != 0 ||
+      address_space_query(space,
+                          entry_address,
+                          &physical_address,
+                          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_EXECUTE) == 0 ||
+      address_space_query(space,
+                          stack_pointer - 1ULL,
+                          &physical_address,
+                          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_READ | VM_PAGE_WRITE) == 0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EFAULT;
+  }
+
+  frame = (struct user_trap_frame *)page_alloc();
+  if (frame == (struct user_trap_frame *)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_ENOMEM;
+  }
+
+  clear_page(frame);
+  result = address_space_map_page(
+      space,
+      VM_TRAMPOLINE_ADDRESS,
+      (paddr_t)(vaddr_t)__trampoline_start,
+      VM_PAGE_READ | VM_PAGE_EXECUTE,
+      0);
+  if (result != MINIRV_OK) {
+    page_free(frame);
+    spinlock_release(&process->lock);
+    return result;
+  }
+
+  result = address_space_map_page(
+      space,
+      VM_TRAP_FRAME_ADDRESS,
+      (paddr_t)(vaddr_t)frame,
+      VM_PAGE_READ | VM_PAGE_WRITE,
+      0);
+  if (result != MINIRV_OK) {
+    (void)address_space_unmap_page(
+        space, VM_TRAMPOLINE_ADDRESS);
+    page_free(frame);
+    spinlock_release(&process->lock);
+    return result;
+  }
+
+  frame->user_satp = address_space_satp(space);
+  frame->user_program_counter = entry_address;
+  frame->sp = stack_pointer;
+  frame->syscall.address_space = space;
+  frame->syscall.attached_hart =
+      MINIRV_SYSCALL_NO_HART;
+  frame->magic = MINIRV_TRAP_FRAME_MAGIC_VALUE;
+  process->user_trap_frame_page = frame;
+  process->user_trap_ready = 1;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  return MINIRV_OK;
+}
+
+static struct user_trap_frame *current_user_trap_frame(
+    struct process **process_result)
+{
+  struct process *process = process_current();
+  struct user_trap_frame *frame;
+
+  if (process == (struct process *)0) {
+    trap_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != trap_current_cpu_id() ||
+      process->address_space ==
+          (struct address_space *)0 ||
+      process->user_trap_ready != 1 ||
+      process->user_trap_frame_page == (void *)0) {
+    trap_fail_stop();
+  }
+
+  frame = (struct user_trap_frame *)
+      process->user_trap_frame_page;
+  spinlock_release(&process->lock);
+
+  if (frame->magic != MINIRV_TRAP_FRAME_MAGIC_VALUE) {
+    trap_fail_stop();
+  }
+
+  if (process_result != (struct process **)0) {
+    *process_result = process;
+  }
+
+  return frame;
+}
+
+static void validate_user_return_state(
+    struct process *process,
+    struct user_trap_frame *frame)
+{
+  paddr_t physical_address;
+  u64 permissions;
+
+  if (frame->user_satp !=
+          address_space_satp(process->address_space) ||
+      frame->user_program_counter >=
+          VM_USER_ADDRESS_LIMIT ||
+      (frame->user_program_counter & 1ULL) != 0 ||
+      frame->sp == 0 ||
+      frame->sp > VM_USER_ADDRESS_LIMIT ||
+      (frame->sp & 0xFULL) != 0 ||
+      frame->syscall.active != 0 ||
+      frame->syscall.dispatching != 0 ||
+      frame->syscall.attached_hart !=
+          MINIRV_SYSCALL_NO_HART ||
+      address_space_query(
+          process->address_space,
+          frame->user_program_counter,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_EXECUTE) == 0 ||
+      address_space_query(
+          process->address_space,
+          frame->sp - 1ULL,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_READ | VM_PAGE_WRITE) == 0 ||
+      address_space_query(
+          process->address_space,
+          VM_TRAMPOLINE_ADDRESS,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      physical_address !=
+          (paddr_t)(vaddr_t)__trampoline_start ||
+      permissions != (VM_PAGE_READ | VM_PAGE_EXECUTE) ||
+      address_space_query(
+          process->address_space,
+          VM_TRAP_FRAME_ADDRESS,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      physical_address !=
+          (paddr_t)(vaddr_t)frame ||
+      permissions != (VM_PAGE_READ | VM_PAGE_WRITE)) {
+    trap_fail_stop();
+  }
+}
+
+TRAP_USER_PUBLIC
+__attribute__((noreturn))
+void trap_return_to_user(void)
+{
+  struct process *process;
+  struct user_trap_frame *frame;
+  user_trap_return_function_t return_function;
+  u64 status;
+
+  if (trap_user_initialized == 0 ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    trap_fail_stop();
+  }
+
+  (void)riscv_interrupt_disable();
+  if (riscv_read_satp() != vm_kernel_satp()) {
+    trap_fail_stop();
+  }
+
+  frame = current_user_trap_frame(&process);
+  validate_user_return_state(process, frame);
+
+  frame->kernel_satp = vm_kernel_satp();
+  frame->kernel_stack_pointer = process->kernel_stack_top;
+  frame->kernel_trap_handler =
+      (vaddr_t)trap_handle_user;
+  frame->kernel_hart_id = trap_current_cpu_id();
+  frame->kernel_global_pointer =
+      riscv_read_global_pointer();
+
+  riscv_write_stvec(
+      trampoline_alias((vaddr_t)user_trap_vector));
+  riscv_write_sepc(frame->user_program_counter);
+  status = riscv_read_sstatus();
+  status &= ~(RISCV_SSTATUS_SPP | RISCV_SSTATUS_SIE);
+  status |= RISCV_SSTATUS_SPIE;
+  riscv_write_sstatus(status);
+
+  return_function = (user_trap_return_function_t)
+      trampoline_alias((vaddr_t)user_trap_return_asm);
+  riscv_memory_fence();
+  return_function(VM_TRAP_FRAME_ADDRESS,
+                  frame->user_satp);
+  trap_fail_stop();
+}
+
+static void dispatch_user_syscall(
+    struct user_trap_frame *frame,
+    struct address_space *space)
+{
+  struct syscall_context *context = &frame->syscall;
+
+  if (context->active != 0 ||
+      frame->user_program_counter >
+          VM_USER_ADDRESS_LIMIT - 4ULL) {
+    trap_fail_stop();
+  }
+
+  frame->user_program_counter += 4ULL;
+  context->arguments[0] = frame->a0;
+  context->arguments[1] = frame->a1;
+  context->arguments[2] = frame->a2;
+  context->arguments[3] = frame->a3;
+  context->arguments[4] = frame->a4;
+  context->arguments[5] = frame->a5;
+  context->syscall_id = frame->a7;
+  context->address_space = space;
+
+  syscall_context_begin(context);
+  riscv_interrupt_enable();
+  syscall_dispatch();
+  (void)riscv_interrupt_disable();
+  frame->a0 = (u64)context->return_value;
+  syscall_context_end();
+}
+
+TRAP_USER_PUBLIC
+__attribute__((noreturn))
+void trap_handle_user(void)
+{
+  const struct trap_record *record;
+  struct process *process;
+  struct user_trap_frame *frame;
+
+  riscv_write_stvec((vaddr_t)kernel_trap_vector);
+  record = trap_capture_current();
+  if ((record->status & RISCV_SSTATUS_SPP) != 0 ||
+      riscv_read_satp() != vm_kernel_satp()) {
+    trap_fail_stop();
+  }
+
+  frame = current_user_trap_frame(&process);
+  frame->user_program_counter = record->exception_pc;
+
+  if (record->cause == RISCV_SCAUSE_USER_ECALL) {
+    dispatch_user_syscall(frame, process->address_space);
+  } else if (trap_dispatch_supervisor_interrupt(
+                 record->cause) == 0) {
+    trap_fail_stop();
+  }
+
+  trap_return_to_user();
+}

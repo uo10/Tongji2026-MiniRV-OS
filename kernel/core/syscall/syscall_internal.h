@@ -21,6 +21,8 @@ struct syscall_context {
 void syscall_context_begin(struct syscall_context *context);
 struct syscall_context *syscall_context_suspend(void);
 void syscall_context_resume(struct syscall_context *context);
+void syscall_context_discard(void);
 void syscall_context_end(void);
+int syscall_context_system_ready(void);
 
 #endif

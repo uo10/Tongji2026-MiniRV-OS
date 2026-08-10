@@ -1,64 +1,80 @@
 # kernel/core/trap
 
 - 模块负责人：A
-- 当前状态：内核 Trap 入口、时钟分发和异常 fail-stop 已实现；用户 Trap 待进程基础完成
-- 后续建议分支：`feat/a-trap`
+- 当前状态：内核 Trap、用户 Trap、系统调用入口和用户态返回路径已实现
+- 当前分支：`feat/a-user-trap`
 
 ## 模块职责
 
-- 实现内核异常入口和用户异常入口。
-- 分发异常、中断和系统调用。
-- 完成用户态返回路径。
+- 保存和恢复内核态与用户态通用寄存器。
+- 记录 `scause`、`sepc`、`stval` 和 `sstatus`。
+- 分发 Supervisor 软件中断、外部中断和用户 `ecall`。
+- 在内核页表与用户页表之间安全切换。
+- 校验用户入口、用户栈、trampoline 和 Trap frame 映射后执行 `sret`。
 
 ## 模块不负责什么
 
 - 不实现具体文件类系统调用。
+- 不实现进程创建、`fork`、ELF 加载或用户程序运行时。
 - 不实现 UART、块设备或文件系统逻辑。
-- 不管理文件描述符表。
+- 不访问 B 的私有结构或私有处理函数。
 
 ## 实现方式
 
 - `kernel_trap_vector` 在当前内核栈保存并恢复全部通用寄存器。
-- `trap_cpu_init` 先安装 `stvec`，再启用 Supervisor 时钟和全局 S 中断。
-- 每个 hart 独立记录最近一次 `scause`、`sepc`、`stval` 和 `sstatus`。
-- Supervisor 软件中断交给 interrupt 模块更新 tick。
-- 外部中断执行 PLIC claim；没有已注册设备处理器时完成中断并 fail-stop。
-- 内核异常、未知中断和错误初始化顺序均进入关闭中断的 fail-stop。
+- `user_trap_vector` 位于独立的一页 trampoline 中，用户页表和内核页表都以固定虚拟地址映射同一物理页。
+- 每个已准备的用户进程拥有一个独立物理页 Trap frame；用户页表以 Supervisor-only 权限映射该页。
+- 用户 Trap 入口先在用户页表下保存寄存器，再恢复内核 `sp`、`tp`、`gp` 并切换到内核 `satp`。
+- 用户返回先设置用户 `sepc`、`sstatus` 和 `stvec`，在 trampoline 中切换到用户 `satp`，恢复寄存器后执行 `sret`。
+- 用户 `ecall` 将 `a0` 至 `a5` 和 `a7` 交给系统调用核心，返回值写回用户 `a0`，`sepc` 前进 4 字节。
+- 未知内核异常、用户非法指令、错误映射和非法调用上下文均进入关闭中断的 fail-stop。
 
-## 已实现接口
+## 已实现的公共接口
 
 - `trap_system_init`
 - `trap_cpu_init`
 - `trap_handle_kernel`
-
-## 预留但尚未实现接口
-
 - `trap_handle_user`
 - `trap_return_to_user`
 
-用户入口和返回需要 PCB、每进程内核栈、用户页表切换、Trap frame 和系统调用核心。
-这些依赖完成前，不使用内核页表或固定返回路径伪造用户态执行。
+## A 私有协作接口
+
+- `trap_user_system_init` 验证 trampoline 并注册调度上下文挂钩。
+- `trap_prepare_process` 为 EMBRYO 进程安装 trampoline、Trap frame、用户入口和用户栈。
+- `trap_capture_current` 提供每 hart Trap 记录。
+- `trap_dispatch_supervisor_interrupt` 复用内核态和用户态中断分发。
+
+这些接口只允许 A 的启动、进程、VM、调度器和测试代码使用，不属于 A/B 公共契约。
+
+## 资源与并发约定
+
+- Trap frame 由 PCB 持有，在地址空间销毁后、内核栈释放前回收。
+- trampoline 映射不转移内核文本页所有权；Trap frame 映射也不重复取得物理页所有权。
+- `trap_prepare_process` 只接受尚未建立调度上下文的 EMBRYO 进程，重复准备返回 `MINIRV_EBUSY`。
+- `trap_return_to_user` 要求存在当前进程、未持有自旋锁且中断嵌套深度为零。
+- 用户 Trap 初始阶段保持中断关闭；仅在系统调用处理函数执行期间允许内核中断。
+- 系统调用中的 `yield`、睡眠和退出由调度器挂钩暂停、恢复或丢弃当前 Trap frame 内的系统调用上下文。
 
 ## 依赖 B 的哪些接口
 
-- Trap 分发中的文件类系统调用只通过 B 注册到系统调用核心。
-- 不直接调用 B 的具体 sys_read/sys_open 私有函数。
-- 当前内核 Trap 基础不依赖 B。
+- 文件类系统调用由 B 注册到 A 的系统调用核心，用户 Trap 不直接调用 B 的私有处理函数。
+- 当前用户 Trap 基础不依赖任何 B 私有实现。
 
-## 验收标准
+## 测试与验收标准
 
-- 4 hart 必须分别通过生产 Trap 向量处理真实时钟中断。
-- Trap 前后的通用寄存器必须完整保持。
-- Trap 记录必须包含正确的中断原因、内核来源标志和异常 PC。
-- 非法指令必须进入 fail-stop，不能继续执行。
-- 故障注入镜像必须被反向测试识别。
-- 生产 ELF 必须包含内核 Trap 符号且不存在未解析符号。
-- boot、memory、VM、sync、interrupt 和公共头文件检查不得回归。
-- 后续用户系统调用必须通过 `syscall_dispatch` 进入系统调用框架。
-- 不直接 include `kernel/io/file_syscalls` 私有实现。
+- 4 hart 必须通过生产向量进入真实 U-mode，并完成 `ecall` 和返回。
+- 用户寄存器、用户 `gp`、用户 `tp` 和返回地址在 Trap 前后必须保持。
+- 执行中的系统调用必须能从 hart 0 切出并在 hart 1 恢复。
+- 未知系统调用返回 `MINIRV_ENOSYS`，已注册调用正确读取参数和回写结果。
+- 没有当前进程、未准备进程、不可执行返回地址和用户非法指令必须 fail-stop。
+- 用户映射不得覆盖保留的 Trap frame 和 trampoline 页面。
+- 进程回收后 Trap frame、用户页和页表不得泄漏。
+- 生产 ELF 必须包含用户 Trap 符号且不存在未解析符号。
+- 既有 A 模块和公共头文件检查不得回归。
 
 运行：
 
 ```powershell
 make -C boot test-trap
+make -C boot test-user-trap
 ```

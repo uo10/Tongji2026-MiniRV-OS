@@ -76,6 +76,8 @@ static void clear_process_fields(struct process *process)
   process->kernel_stack = (void *)0;
   process->kernel_stack_top = 0;
   process->address_space = (struct address_space *)0;
+  process->user_trap_frame_page = (void *)0;
+  process->user_trap_ready = 0;
   process->io = (struct process_io *)0;
   process->sleep_channel = (void *)0;
   process->exit_status = 0;
@@ -147,7 +149,9 @@ static void rollback_allocating_process(
   if (process->state != PROCESS_ALLOCATING ||
       process->kernel_stack != (void *)0 ||
       process->address_space !=
-          (struct address_space *)0) {
+          (struct address_space *)0 ||
+      process->user_trap_frame_page != (void *)0 ||
+      process->user_trap_ready != 0) {
     process_fail_stop();
   }
 
@@ -161,6 +165,7 @@ static void release_process(
 {
   struct address_space *address_space;
   void *kernel_stack;
+  void *user_trap_frame_page;
   process_id_t process_id;
   u32 index;
 
@@ -173,17 +178,24 @@ static void release_process(
       process->kernel_stack == (void *)0 ||
       process->address_space ==
           (struct address_space *)0 ||
+      process->user_trap_ready > 1 ||
+      ((process->user_trap_ready != 0) !=
+       (process->user_trap_frame_page != (void *)0)) ||
       process->io != (struct process_io *)0) {
     process_fail_stop();
   }
 
   address_space = process->address_space;
   kernel_stack = process->kernel_stack;
+  user_trap_frame_page =
+      process->user_trap_frame_page;
   process_id = process->id;
   process->state = PROCESS_REAPING;
   process->address_space = (struct address_space *)0;
   process->kernel_stack = (void *)0;
   process->kernel_stack_top = 0;
+  process->user_trap_frame_page = (void *)0;
+  process->user_trap_ready = 0;
   spinlock_release(&process->lock);
 
   for (index = 0;
@@ -206,6 +218,9 @@ static void release_process(
   spinlock_release(&process_table_lock);
 
   address_space_destroy(address_space);
+  if (user_trap_frame_page != (void *)0) {
+    page_free(user_trap_frame_page);
+  }
   page_free(kernel_stack);
 
   spinlock_acquire(&process_table_lock);
@@ -301,7 +316,9 @@ struct process *process_allocate(struct process *parent)
   if (process->state != PROCESS_ALLOCATING ||
       process->kernel_stack != (void *)0 ||
       process->address_space !=
-          (struct address_space *)0) {
+          (struct address_space *)0 ||
+      process->user_trap_frame_page != (void *)0 ||
+      process->user_trap_ready != 0) {
     process_fail_stop();
   }
 

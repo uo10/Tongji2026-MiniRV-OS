@@ -27,6 +27,8 @@ struct process {
   void *kernel_stack;
   vaddr_t kernel_stack_top;
   struct address_space *address_space;
+  void *user_trap_frame_page;
+  u32 user_trap_ready;
   struct process_io *io;
   void *sleep_channel;
   i32 exit_status;

@@ -11,7 +11,7 @@ static volatile u32 trap_cpu_initialized[MINIRV_BOOT_MAX_HARTS];
 static struct trap_record trap_records[MINIRV_BOOT_MAX_HARTS];
 
 __attribute__((noreturn))
-static void trap_fail_stop(void)
+void trap_fail_stop(void)
 {
   (void)riscv_interrupt_disable();
   riscv_clear_sie(RISCV_SIE_SSIE | RISCV_SIE_SEIE);
@@ -21,7 +21,7 @@ static void trap_fail_stop(void)
   }
 }
 
-static u32 current_hart_id(void)
+u32 trap_current_cpu_id(void)
 {
   u64 hart_id = riscv_read_hart_id();
 
@@ -34,7 +34,7 @@ static u32 current_hart_id(void)
 
 static u32 require_current_cpu_initialized(void)
 {
-  u32 hart_id = current_hart_id();
+  u32 hart_id = trap_current_cpu_id();
 
   if (trap_initialized == 0 ||
       trap_cpu_initialized[hart_id] == 0) {
@@ -42,6 +42,13 @@ static u32 require_current_cpu_initialized(void)
   }
 
   return hart_id;
+}
+
+void trap_require_system_initialized(void)
+{
+  if (trap_initialized == 0) {
+    trap_fail_stop();
+  }
 }
 
 static void capture_trap_record(u32 hart_id)
@@ -52,10 +59,44 @@ static void capture_trap_record(u32 hart_id)
   trap_records[hart_id].status = riscv_read_sstatus();
 }
 
+const struct trap_record *trap_capture_current(void)
+{
+  u32 hart_id = require_current_cpu_initialized();
+
+  capture_trap_record(hart_id);
+  return &trap_records[hart_id];
+}
+
+int trap_dispatch_supervisor_interrupt(u64 cause)
+{
+  if (cause ==
+      (RISCV_SCAUSE_INTERRUPT |
+       RISCV_SCAUSE_SUPERVISOR_SOFTWARE)) {
+    interrupt_handle_timer();
+    return 1;
+  }
+
+  if (cause ==
+      (RISCV_SCAUSE_INTERRUPT |
+       RISCV_SCAUSE_SUPERVISOR_EXTERNAL)) {
+    u32 source = interrupt_claim();
+
+    if (source != 0) {
+      interrupt_complete(source);
+      trap_fail_stop();
+    }
+
+    return 1;
+  }
+
+  return 0;
+}
+
 TRAP_PUBLIC
 void trap_system_init(void)
 {
-  if (current_hart_id() != 0 || trap_initialized != 0) {
+  if (trap_current_cpu_id() != 0 ||
+      trap_initialized != 0) {
     trap_fail_stop();
   }
 
@@ -66,7 +107,7 @@ void trap_system_init(void)
 TRAP_PUBLIC
 void trap_cpu_init(void)
 {
-  u32 hart_id = current_hart_id();
+  u32 hart_id = trap_current_cpu_id();
 
   if (trap_initialized == 0 ||
       trap_cpu_initialized[hart_id] != 0) {
@@ -84,33 +125,14 @@ void trap_cpu_init(void)
 TRAP_PUBLIC
 void trap_handle_kernel(void)
 {
-  u32 hart_id = require_current_cpu_initialized();
-  u64 cause;
+  const struct trap_record *record =
+      trap_capture_current();
 
-  capture_trap_record(hart_id);
-  cause = trap_records[hart_id].cause;
-
-  if ((trap_records[hart_id].status & RISCV_SSTATUS_SPP) == 0) {
+  if ((record->status & RISCV_SSTATUS_SPP) == 0) {
     trap_fail_stop();
   }
 
-  if (cause ==
-      (RISCV_SCAUSE_INTERRUPT |
-       RISCV_SCAUSE_SUPERVISOR_SOFTWARE)) {
-    interrupt_handle_timer();
-    return;
-  }
-
-  if (cause ==
-      (RISCV_SCAUSE_INTERRUPT |
-       RISCV_SCAUSE_SUPERVISOR_EXTERNAL)) {
-    u32 source = interrupt_claim();
-
-    if (source != 0) {
-      interrupt_complete(source);
-      trap_fail_stop();
-    }
-
+  if (trap_dispatch_supervisor_interrupt(record->cause) != 0) {
     return;
   }
 

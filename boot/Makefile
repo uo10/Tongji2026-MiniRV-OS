@@ -85,6 +85,28 @@ SCHEDULER_LOCKED_YIELD_ELF := \
 	$(BUILD_DIR)/scheduler-locked-yield.elf
 SCHEDULER_RETURNED_ENTRY_ELF := \
 	$(BUILD_DIR)/scheduler-returned-entry.elf
+USER_TRAP_SMOKE_ELF := $(BUILD_DIR)/user-trap-smoke.elf
+USER_TRAP_NEGATIVE_ELF := $(BUILD_DIR)/user-trap-negative.elf
+USER_TRAP_NO_CURRENT_ELF := \
+	$(BUILD_DIR)/user-trap-no-current.elf
+USER_TRAP_UNPREPARED_ELF := \
+	$(BUILD_DIR)/user-trap-unprepared.elf
+USER_TRAP_INVALID_RETURN_ELF := \
+	$(BUILD_DIR)/user-trap-invalid-return.elf
+USER_TRAP_ILLEGAL_INSTRUCTION_ELF := \
+	$(BUILD_DIR)/user-trap-illegal-instruction.elf
+
+USER_TRAP_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+	$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/interrupt.o \
+	$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+	$(BUILD_DIR)/user_trap.o \
+	$(BUILD_DIR)/user_trap_vector.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
+	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/scheduler_context.o \
+	$(BUILD_DIR)/user_trap_program.o
 
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
@@ -100,14 +122,14 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 .PHONY: all test test-boot test-memory test-vm test-sync \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler
+	test-process-lifecycle test-scheduler test-user-trap
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler
+	test-process-lifecycle test-scheduler test-user-trap
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -194,6 +216,25 @@ test-trap: $(PRODUCTION_ELF) $(TRAP_SMOKE_ELF) \
 		-NegativeElf "$(TRAP_NEGATIVE_ELF)" \
 		-IllegalInstructionElf "$(TRAP_ILLEGAL_INSTRUCTION_ELF)"
 
+test-user-trap: $(PRODUCTION_ELF) $(USER_TRAP_SMOKE_ELF) \
+		$(USER_TRAP_NEGATIVE_ELF) \
+		$(USER_TRAP_NO_CURRENT_ELF) \
+		$(USER_TRAP_UNPREPARED_ELF) \
+		$(USER_TRAP_INVALID_RETURN_ELF) \
+		$(USER_TRAP_ILLEGAL_INSTRUCTION_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/trap/tests/run_user_trap_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(USER_TRAP_SMOKE_ELF)" \
+		-NegativeElf "$(USER_TRAP_NEGATIVE_ELF)" \
+		-NoCurrentElf "$(USER_TRAP_NO_CURRENT_ELF)" \
+		-UnpreparedElf "$(USER_TRAP_UNPREPARED_ELF)" \
+		-InvalidReturnElf "$(USER_TRAP_INVALID_RETURN_ELF)" \
+		-IllegalInstructionElf \
+		"$(USER_TRAP_ILLEGAL_INSTRUCTION_ELF)"
+
 test-syscall: $(PRODUCTION_ELF) $(SYSCALL_SMOKE_ELF) \
 		$(SYSCALL_NEGATIVE_ELF) $(SYSCALL_UNINITIALIZED_ELF) \
 		$(SYSCALL_NO_CONTEXT_ELF) $(SYSCALL_REENTRANT_ELF)
@@ -279,6 +320,7 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/core/sync/sync_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
 		../kernel/core/vm/vm_internal.h \
 		../kernel/include/api/core/memory.h \
 		../kernel/include/api/core/process.h \
@@ -332,6 +374,112 @@ $(BUILD_DIR)/trap.o: ../kernel/core/trap/trap.c \
 		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/include/api/core/trap.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/user_trap.o: ../kernel/core/trap/user_trap.c \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		include/linker_symbols.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/syscall/syscall_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/syscall.h \
+		../kernel/include/api/core/trap.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/user_trap_vector.o: \
+		../kernel/core/trap/user_trap_vector.S \
+		../kernel/core/trap/trap_frame.h | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/user_trap_program.o: \
+		../kernel/core/trap/tests/user_trap_program.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/user_trap_smoke.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/user_trap_negative.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-DMINIRV_USER_TRAP_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/user_trap_no_current.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-DMINIRV_USER_TRAP_TEST_NO_CURRENT -c $< -o $@
+
+$(BUILD_DIR)/user_trap_unprepared.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-DMINIRV_USER_TRAP_TEST_UNPREPARED -c $< -o $@
+
+$(BUILD_DIR)/user_trap_invalid_return.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-DMINIRV_USER_TRAP_TEST_INVALID_RETURN -c $< -o $@
+
+$(BUILD_DIR)/user_trap_illegal_instruction.o: \
+		../kernel/core/trap/tests/user_trap_smoke.c \
+		../kernel/core/trap/trap_frame.h \
+		../kernel/core/trap/trap_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_USER_TRAP_TEST_HARTS=4 \
+		-DMINIRV_USER_TRAP_TEST_ILLEGAL_INSTRUCTION \
+		-c $< -o $@
 
 $(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
 		../kernel/core/syscall/syscall_internal.h \
@@ -950,6 +1098,8 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+		$(BUILD_DIR)/user_trap.o \
+		$(BUILD_DIR)/user_trap_vector.o \
 		$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
 		$(BUILD_DIR)/scheduler.o \
 		$(BUILD_DIR)/scheduler_context.o \
@@ -960,7 +1110,9 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
-		$(BUILD_DIR)/trap.o $(BUILD_DIR)/syscall.o \
+		$(BUILD_DIR)/trap.o $(BUILD_DIR)/user_trap.o \
+		$(BUILD_DIR)/user_trap_vector.o \
+		$(BUILD_DIR)/syscall.o \
 		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
 		$(BUILD_DIR)/scheduler_context.o -o $@
 
@@ -1561,3 +1713,41 @@ $(SCHEDULER_RETURNED_ENTRY_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/scheduler_test_context_probe.o \
 		$(BUILD_DIR)/scheduler_returned_entry.o -o $@
+
+$(USER_TRAP_SMOKE_ELF): $(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_smoke.o -o $@
+
+$(USER_TRAP_NEGATIVE_ELF): $(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_negative.o -o $@
+
+$(USER_TRAP_NO_CURRENT_ELF): $(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_no_current.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_no_current.o -o $@
+
+$(USER_TRAP_UNPREPARED_ELF): $(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_unprepared.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_unprepared.o -o $@
+
+$(USER_TRAP_INVALID_RETURN_ELF): \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_invalid_return.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_invalid_return.o -o $@
+
+$(USER_TRAP_ILLEGAL_INSTRUCTION_ELF): \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_illegal_instruction.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(USER_TRAP_COMMON_OBJECTS) \
+		$(BUILD_DIR)/user_trap_illegal_instruction.o -o $@

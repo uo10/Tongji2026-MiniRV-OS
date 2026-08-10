@@ -26,11 +26,18 @@ SECTIONS
     KEEP(*(.text.sync.public))
     KEEP(*(.text.interrupt.public))
     KEEP(*(.text.trap.public))
+    KEEP(*(.text.trap.user.public))
     KEEP(*(.text.trap.vector))
     KEEP(*(.text.syscall.public))
     KEEP(*(.text.process.public))
     KEEP(*(.text.scheduler.public))
     KEEP(*(.text.scheduler.context))
+    . = ALIGN(4096);
+    __trampoline_start = .;
+    KEEP(*(.text.trampoline))
+    __trampoline_code_end = .;
+    . = __trampoline_start + 4096;
+    __trampoline_end = .;
     *(.text .text.*)
     __text_end = .;
   } > ram :text
@@ -76,6 +83,12 @@ SECTIONS
 
 ASSERT(_start == 0x80000000, "kernel entry must be 0x80000000")
 ASSERT((__text_start & 4095) == 0, "text must be page aligned")
+ASSERT((__trampoline_start & 4095) == 0,
+       "trampoline must be page aligned")
+ASSERT(__trampoline_code_end <= __trampoline_end,
+       "trampoline must fit in one page")
+ASSERT((__trampoline_end - __trampoline_start) == 4096,
+       "trampoline page must be exactly one page")
 ASSERT((__rodata_start & 4095) == 0, "rodata must be page aligned")
 ASSERT((__data_start & 4095) == 0, "data must be page aligned")
 ASSERT((__kernel_end & 4095) == 0, "kernel end must be page aligned")
