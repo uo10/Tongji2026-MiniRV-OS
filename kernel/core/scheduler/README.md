@@ -11,6 +11,8 @@
 - 原子完成 `RUNNABLE -> RUNNING` 的进程认领。
 - 保存和恢复 `ra`、`sp` 与 `s0` 至 `s11`。
 - 支持进程主动让出 CPU。
+- 支持进程持锁进入睡眠，并在恢复后重新取得原锁。
+- 支持退出进程以 ZOMBIE 状态完成不返回的上下文切换。
 - 支持进程在不同 hart 之间恢复执行。
 - 调度切换前后保持 hart 自己的全局中断状态，避免进程状态泄漏到调度循环。
 - 在进程返回调度器前保持 PCB 锁，防止两个 hart 同时使用同一内核栈。
@@ -43,9 +45,12 @@
 
 - `scheduler_prepare_process` 在进程进入 `RUNNABLE` 前建立首个内核上下文。
 - `scheduler_run_once` 执行一个可测试的调度周期。
+- `scheduler_sleep_current` 执行外部锁到 PCB 锁的原子交接，并在恢复后重新取得外部锁。
 - `scheduler_finish_current` 将当前执行上下文交还调度器并进入 `ZOMBIE`。
+- `scheduler_finish_current_locked` 在持有进程等待锁时完成退出交接并唤醒父进程。
 - `process_scheduler_claim_next` 在持有 PCB 锁的状态下认领可运行进程。
 - `process_scheduler_depart_current` 在切换前清除当前 hart 的进程绑定。
+- `process_scheduler_depart_current_releasing_lock` 在状态转换完成后释放调用方锁，同时保留 PCB 锁。
 
 这些接口只允许 A 的进程、调度与后续用户进程启动代码使用，不属于 A/B 公共契约。
 
@@ -58,6 +63,9 @@
 5. 调度器恢复后释放 PCB 锁；此后其他 hart 才能认领该进程。
 6. `tp` 不进入进程上下文，始终表示当前物理 hart，因此进程可以安全迁移。
 7. 调度器保存进入进程前的 hart 中断状态，并在进程交回 CPU 后恢复该状态。
+8. 休眠入口要求恰好持有一个外部自旋锁；先获得 PCB 锁并标记 SLEEPING，再释放外部锁，避免检查条件与入睡之间丢失唤醒。
+9. 睡眠进程恢复时先释放调度器交接的 PCB 锁，再重新取得外部锁，最后返回调用方。
+10. 退出路径使用同样的锁交接进入 ZOMBIE；它不会恢复到退出进程，也不会提前释放其内核栈。
 
 ## 依赖 B 的哪些接口
 
@@ -68,6 +76,7 @@
 
 ```powershell
 make -C boot test-scheduler
+make -C boot test-process-lifecycle
 ```
 
 正向测试验证：
@@ -79,6 +88,8 @@ make -C boot test-scheduler
 - `ra`、`sp` 与 `s0` 至 `s11` 跨迁移保持。
 - 进程改变中断位后让出不会污染旧 hart 或新 hart 的调度状态。
 - 进程结束后进入 `ZOMBIE` 并可回收。
+- 父进程等待与子进程退出之间不会丢失唤醒。
+- 睡眠进程恢复时重新持有调用方锁。
 - 所有内核栈和地址空间资源完整归还。
 
 反向测试验证：

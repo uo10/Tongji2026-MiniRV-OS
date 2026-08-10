@@ -69,6 +69,7 @@ make -C boot test-interrupt
 make -C boot test-trap
 make -C boot test-syscall
 make -C boot test-process
+make -C boot test-process-lifecycle
 make -C boot test-scheduler
 ```
 
@@ -80,7 +81,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。同步测试验证锁竞争和中断嵌套；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程测试验证 PCB 生命周期、PID、睡眠唤醒、跨 hart 迁移和资源回收；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列。每组测试均包含故障注入或反向检查。
+`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。同步测试验证锁竞争和中断嵌套；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列。每组测试均包含故障注入或反向检查。
 
 ## 验收标准
 

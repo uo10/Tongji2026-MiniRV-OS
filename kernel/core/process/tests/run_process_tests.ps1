@@ -57,14 +57,14 @@ function Assert-ProcessSymbols {
     'process_current_address_space',
     'process_current_io',
     'process_current_id',
-    'process_wakeup'
+    'process_sleep',
+    'process_wakeup',
+    'process_exit',
+    'process_wait'
   )
   $deferredSymbols = @(
     'process_create_first_user',
-    'process_sleep',
-    'process_fork',
-    'process_exit',
-    'process_wait'
+    'process_fork'
   )
 
   foreach ($symbol in $requiredSymbols) {

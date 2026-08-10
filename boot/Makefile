@@ -45,6 +45,22 @@ PROCESS_REAP_RUNNING_ELF := \
 	$(BUILD_DIR)/process-reap-running.elf
 PROCESS_INVALID_SLEEP_ELF := \
 	$(BUILD_DIR)/process-invalid-sleep.elf
+PROCESS_LIFECYCLE_SMOKE_ELF := \
+	$(BUILD_DIR)/process-lifecycle-smoke.elf
+PROCESS_LIFECYCLE_NEGATIVE_ELF := \
+	$(BUILD_DIR)/process-lifecycle-negative.elf
+PROCESS_LIFECYCLE_SLEEP_WITHOUT_LOCK_ELF := \
+	$(BUILD_DIR)/process-lifecycle-sleep-without-lock.elf
+PROCESS_LIFECYCLE_NULL_CHANNEL_ELF := \
+	$(BUILD_DIR)/process-lifecycle-null-channel.elf
+PROCESS_LIFECYCLE_WAIT_WITH_LOCK_ELF := \
+	$(BUILD_DIR)/process-lifecycle-wait-with-lock.elf
+PROCESS_LIFECYCLE_EXIT_WITH_LOCK_ELF := \
+	$(BUILD_DIR)/process-lifecycle-exit-with-lock.elf
+PROCESS_LIFECYCLE_IO_CONTEXT_ELF := \
+	$(BUILD_DIR)/process-lifecycle-io-context.elf
+PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF := \
+	$(BUILD_DIR)/process-lifecycle-exit-with-child.elf
 SCHEDULER_SMOKE_ELF := $(BUILD_DIR)/scheduler-smoke.elf
 SCHEDULER_NEGATIVE_ELF := $(BUILD_DIR)/scheduler-negative.elf
 SCHEDULER_UNINITIALIZED_ELF := \
@@ -71,12 +87,13 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 
 .PHONY: all test test-boot test-memory test-vm test-sync \
 	test-interrupt test-trap test-syscall test-process \
-	test-scheduler
+	test-process-lifecycle test-scheduler
 
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-sync test-interrupt \
-	test-trap test-syscall test-process test-scheduler
+	test-trap test-syscall test-process \
+	test-process-lifecycle test-scheduler
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -174,6 +191,29 @@ test-process: $(PRODUCTION_ELF) $(PROCESS_SMOKE_ELF) \
 		-ReapRunningElf "$(PROCESS_REAP_RUNNING_ELF)" \
 		-InvalidSleepElf "$(PROCESS_INVALID_SLEEP_ELF)"
 
+test-process-lifecycle: $(PRODUCTION_ELF) \
+		$(PROCESS_LIFECYCLE_SMOKE_ELF) \
+		$(PROCESS_LIFECYCLE_NEGATIVE_ELF) \
+		$(PROCESS_LIFECYCLE_SLEEP_WITHOUT_LOCK_ELF) \
+		$(PROCESS_LIFECYCLE_NULL_CHANNEL_ELF) \
+		$(PROCESS_LIFECYCLE_WAIT_WITH_LOCK_ELF) \
+		$(PROCESS_LIFECYCLE_EXIT_WITH_LOCK_ELF) \
+		$(PROCESS_LIFECYCLE_IO_CONTEXT_ELF) \
+		$(PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/process/tests/run_process_lifecycle_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(PROCESS_LIFECYCLE_SMOKE_ELF)" \
+		-NegativeElf "$(PROCESS_LIFECYCLE_NEGATIVE_ELF)" \
+		-SleepWithoutLockElf "$(PROCESS_LIFECYCLE_SLEEP_WITHOUT_LOCK_ELF)" \
+		-NullChannelElf "$(PROCESS_LIFECYCLE_NULL_CHANNEL_ELF)" \
+		-WaitWithLockElf "$(PROCESS_LIFECYCLE_WAIT_WITH_LOCK_ELF)" \
+		-ExitWithLockElf "$(PROCESS_LIFECYCLE_EXIT_WITH_LOCK_ELF)" \
+		-IoContextElf "$(PROCESS_LIFECYCLE_IO_CONTEXT_ELF)" \
+		-ExitWithChildElf "$(PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF)"
+
 test-scheduler: $(PRODUCTION_ELF) $(SCHEDULER_SMOKE_ELF) \
 		$(SCHEDULER_NEGATIVE_ELF) \
 		$(SCHEDULER_UNINITIALIZED_ELF) \
@@ -266,12 +306,15 @@ $(BUILD_DIR)/syscall.o: ../kernel/core/syscall/syscall.c \
 $(BUILD_DIR)/process.o: ../kernel/core/process/process.c \
 		../kernel/core/process/process_internal.h \
 		../kernel/core/scheduler/context.h \
+		../kernel/core/scheduler/scheduler_internal.h \
 		include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/include/api/core/memory.h \
 		../kernel/include/api/core/process.h \
-		../kernel/include/base/constants.h | $(BUILD_DIR)
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/scheduler.o: ../kernel/core/scheduler/scheduler.c \
@@ -523,6 +566,141 @@ $(BUILD_DIR)/process_invalid_sleep.o: \
 		../kernel/include/api/core/process.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_PROCESS_TEST_HARTS=4 \
 		-DMINIRV_PROCESS_TEST_INVALID_SLEEP -c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_smoke.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_negative.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_FORCE_FAILURE \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_sleep_without_lock.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_SLEEP_WITHOUT_LOCK \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_null_channel.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_NULL_CHANNEL \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_wait_with_lock.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_WAIT_WITH_LOCK \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_exit_with_lock.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_EXIT_WITH_LOCK \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_io_context.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_IO_CONTEXT \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_lifecycle_exit_with_child.o: \
+		../kernel/core/process/tests/process_lifecycle_smoke.c \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/scheduler.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) \
+		-DMINIRV_PROCESS_LIFECYCLE_TEST_HARTS=4 \
+		-DMINIRV_LIFECYCLE_TEST_EXIT_WITH_CHILD \
+		-c $< -o $@
 
 $(BUILD_DIR)/scheduler_test_context_probe.o: \
 		../kernel/core/scheduler/tests/context_probe.S \
@@ -821,62 +999,196 @@ $(SYSCALL_REENTRANT_ELF): $(BUILD_DIR)/entry.o \
 $(PROCESS_SMOKE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_smoke.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_smoke.o -o $@
 
 $(PROCESS_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_negative.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_negative.o -o $@
 
 $(PROCESS_UNINITIALIZED_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_uninitialized.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_uninitialized.o -o $@
 
 $(PROCESS_DOUBLE_ATTACH_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_double_attach.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_double_attach.o -o $@
 
 $(PROCESS_REAP_RUNNING_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_reap_running.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_reap_running.o -o $@
 
 $(PROCESS_INVALID_SLEEP_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_invalid_sleep.o linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
-		$(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_invalid_sleep.o -o $@
+
+$(PROCESS_LIFECYCLE_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_smoke.o -o $@
+
+$(PROCESS_LIFECYCLE_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/process.o \
+		$(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_negative.o -o $@
+
+$(PROCESS_LIFECYCLE_SLEEP_WITHOUT_LOCK_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_sleep_without_lock.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_sleep_without_lock.o \
+		-o $@
+
+$(PROCESS_LIFECYCLE_NULL_CHANNEL_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_null_channel.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_null_channel.o \
+		-o $@
+
+$(PROCESS_LIFECYCLE_WAIT_WITH_LOCK_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_wait_with_lock.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_wait_with_lock.o \
+		-o $@
+
+$(PROCESS_LIFECYCLE_EXIT_WITH_LOCK_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_exit_with_lock.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_exit_with_lock.o \
+		-o $@
+
+$(PROCESS_LIFECYCLE_IO_CONTEXT_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_io_context.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_io_context.o \
+		-o $@
+
+$(PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF): \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_exit_with_child.o \
+		linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+		$(BUILD_DIR)/scheduler_context.o \
+		$(BUILD_DIR)/process_lifecycle_exit_with_child.o \
+		-o $@
 
 $(SCHEDULER_SMOKE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \

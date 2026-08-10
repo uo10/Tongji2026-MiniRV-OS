@@ -223,6 +223,36 @@ void scheduler_yield(void)
   process_scheduler_unlock_current(process);
 }
 
+void scheduler_sleep_current(
+    void *channel,
+    struct spinlock *lock)
+{
+  struct scheduler_cpu_state *cpu =
+      require_current_cpu();
+  struct process *process;
+
+  if (cpu->dispatching == 0 ||
+      channel == (void *)0 ||
+      lock == (struct spinlock *)0 ||
+      spinlock_holding(lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      interrupt_disable_depth() != 1) {
+    scheduler_fail_stop();
+  }
+
+  process =
+      process_scheduler_depart_current_releasing_lock(
+          PROCESS_SLEEPING,
+          channel,
+          0,
+          lock);
+  scheduler_context_switch(
+      &process->scheduler_context,
+      &cpu->context);
+  process_scheduler_unlock_current(process);
+  spinlock_acquire(lock);
+}
+
 __attribute__((noreturn))
 void scheduler_finish_current(i32 status)
 {
@@ -240,6 +270,36 @@ void scheduler_finish_current(i32 status)
       PROCESS_ZOMBIE,
       (void *)0,
       status);
+  scheduler_context_switch(
+      &process->scheduler_context,
+      &cpu->context);
+  scheduler_fail_stop();
+}
+
+__attribute__((noreturn))
+void scheduler_finish_current_locked(
+    i32 status,
+    struct spinlock *lock)
+{
+  struct scheduler_cpu_state *cpu =
+      require_current_cpu();
+  struct process *process;
+
+  if (cpu->dispatching == 0 ||
+      lock == (struct spinlock *)0 ||
+      spinlock_holding(lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      interrupt_disable_depth() != 1) {
+    scheduler_fail_stop();
+  }
+
+  process =
+      process_scheduler_depart_current_releasing_lock(
+          PROCESS_ZOMBIE,
+          (void *)0,
+          status,
+          lock);
+  process_scheduler_wake_parent(process);
   scheduler_context_switch(
       &process->scheduler_context,
       &cpu->context);

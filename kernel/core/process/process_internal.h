@@ -79,6 +79,16 @@ struct process *process_scheduler_depart_current(
     void *sleep_channel,
     i32 exit_status);
 
+struct process *
+process_scheduler_depart_current_releasing_lock(
+    enum process_state next_state,
+    void *sleep_channel,
+    i32 exit_status,
+    struct spinlock *released_lock);
+
+void process_scheduler_wake_parent(
+    struct process *process);
+
 void process_scheduler_complete_switch(
     struct process *process);
 

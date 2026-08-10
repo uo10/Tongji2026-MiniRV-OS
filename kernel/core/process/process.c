@@ -2,8 +2,11 @@
 #include "../../../boot/include/boot_config.h"
 #include "../../include/api/core/memory.h"
 #include "../../include/api/core/process.h"
+#include "../../include/api/core/usercopy.h"
 #include "../../include/base/constants.h"
+#include "../../include/base/error.h"
 #include "../arch/riscv/csr.h"
+#include "../scheduler/scheduler_internal.h"
 
 #define PROCESS_PUBLIC \
   __attribute__((section(".text.process.public")))
@@ -11,6 +14,7 @@
 
 static volatile u32 process_initialized;
 static struct spinlock process_table_lock;
+static struct spinlock process_wait_lock;
 static struct process
     process_table[MINIRV_PROCESS_TABLE_CAPACITY];
 static struct process *
@@ -226,6 +230,7 @@ void process_system_init(void)
   }
 
   spinlock_init(&process_table_lock, "process-table");
+  spinlock_init(&process_wait_lock, "process-wait");
 
   for (index = 0;
        index < MINIRV_PROCESS_TABLE_CAPACITY;
@@ -492,6 +497,169 @@ void process_wakeup(void *channel)
   }
 }
 
+PROCESS_PUBLIC
+void process_sleep(void *channel, struct spinlock *lock)
+{
+  require_initialized();
+  if (channel == (void *)0 ||
+      lock == (struct spinlock *)0 ||
+      process_current() == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  scheduler_sleep_current(channel, lock);
+}
+
+static int process_has_children_locked(
+    struct process *parent)
+{
+  process_id_t parent_id;
+  u32 index;
+
+  validate_process_pointer(parent);
+  spinlock_acquire(&parent->lock);
+  parent_id = parent->id;
+  spinlock_release(&parent->lock);
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    struct process *candidate = &process_table[index];
+    int is_child;
+
+    if (candidate == parent) {
+      continue;
+    }
+
+    spinlock_acquire(&candidate->lock);
+    is_child =
+        candidate->state != PROCESS_UNUSED &&
+        candidate->state != PROCESS_REAPING &&
+        candidate->parent_id == parent_id;
+    spinlock_release(&candidate->lock);
+
+    if (is_child != 0) {
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+PROCESS_PUBLIC
+void process_exit(i32 status)
+{
+  struct process *process;
+
+  require_initialized();
+  if (spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    process_fail_stop();
+  }
+
+  process = process_current();
+  if (process == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->io != (struct process_io *)0) {
+    process_fail_stop();
+  }
+  spinlock_release(&process->lock);
+
+  spinlock_acquire(&process_wait_lock);
+  if (process_has_children_locked(process) != 0) {
+    process_fail_stop();
+  }
+
+  scheduler_finish_current_locked(
+      status,
+      &process_wait_lock);
+}
+
+PROCESS_PUBLIC
+i32 process_wait(vaddr_t user_status_address)
+{
+  struct process *parent;
+  struct address_space *parent_space;
+  process_id_t parent_id;
+
+  require_initialized();
+  if (spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    process_fail_stop();
+  }
+
+  parent = process_current();
+  parent_space = process_current_address_space();
+  parent_id = process_current_id();
+  if (parent == (struct process *)0 ||
+      parent_space == (struct address_space *)0 ||
+      parent_id <= 0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process_wait_lock);
+  for (;;) {
+    int has_children = 0;
+    u32 index;
+
+    for (index = 0;
+         index < MINIRV_PROCESS_TABLE_CAPACITY;
+         ++index) {
+      struct process *child = &process_table[index];
+      process_id_t child_id;
+      i32 child_status;
+
+      if (child == parent) {
+        continue;
+      }
+
+      spinlock_acquire(&child->lock);
+      if (child->state == PROCESS_UNUSED ||
+          child->state == PROCESS_REAPING ||
+          child->parent_id != parent_id) {
+        spinlock_release(&child->lock);
+        continue;
+      }
+
+      has_children = 1;
+      if (child->state != PROCESS_ZOMBIE ||
+          child->running_hart !=
+              MINIRV_PROCESS_NO_HART) {
+        spinlock_release(&child->lock);
+        continue;
+      }
+
+      child_id = child->id;
+      child_status = child->exit_status;
+      spinlock_release(&child->lock);
+
+      if (user_status_address != 0 &&
+          copy_to_user(
+              parent_space,
+              user_status_address,
+              &child_status,
+              sizeof(child_status)) != MINIRV_OK) {
+        spinlock_release(&process_wait_lock);
+        return MINIRV_EFAULT;
+      }
+
+      spinlock_release(&process_wait_lock);
+      process_reap(child);
+      return child_id;
+    }
+
+    if (has_children == 0) {
+      spinlock_release(&process_wait_lock);
+      return MINIRV_ENOENT;
+    }
+
+    process_sleep(parent, &process_wait_lock);
+  }
+}
+
 enum process_state process_state_read(
     struct process *process)
 {
@@ -748,6 +916,110 @@ struct process *process_scheduler_depart_current(
   riscv_memory_fence();
   interrupt_pop_restore();
   return process;
+}
+
+struct process *
+process_scheduler_depart_current_releasing_lock(
+    enum process_state next_state,
+    void *sleep_channel,
+    i32 exit_status,
+    struct spinlock *released_lock)
+{
+  struct process *process;
+  u32 hart_id;
+
+  require_initialized();
+  if ((next_state == PROCESS_SLEEPING &&
+       sleep_channel == (void *)0) ||
+      (next_state != PROCESS_SLEEPING &&
+       sleep_channel != (void *)0) ||
+      (next_state != PROCESS_SLEEPING &&
+       next_state != PROCESS_ZOMBIE) ||
+      released_lock == (struct spinlock *)0 ||
+      spinlock_holding(released_lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      interrupt_disable_depth() != 1) {
+    process_fail_stop();
+  }
+
+  hart_id = current_hart_id();
+  process = process_current_by_hart[hart_id];
+  if (process == (struct process *)0 ||
+      released_lock == &process->lock) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != hart_id ||
+      process->scheduler_context_ready == 0) {
+    process_fail_stop();
+  }
+
+  process->sleep_channel = sleep_channel;
+  process->running_hart = MINIRV_PROCESS_NO_HART;
+  process->state = next_state;
+  if (next_state == PROCESS_ZOMBIE) {
+    process->exit_status = exit_status;
+  }
+  process_current_by_hart[hart_id] =
+      (struct process *)0;
+  riscv_memory_fence();
+  spinlock_release(released_lock);
+  return process;
+}
+
+void process_scheduler_wake_parent(
+    struct process *process)
+{
+  process_id_t parent_id;
+  u32 hart_id;
+  u32 index;
+
+  require_initialized();
+  validate_process_pointer(process);
+  hart_id = current_hart_id();
+
+  if (spinlock_holding(&process->lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      process_current_by_hart[hart_id] !=
+          (struct process *)0 ||
+      process->state != PROCESS_ZOMBIE ||
+      process->running_hart !=
+          MINIRV_PROCESS_NO_HART) {
+    process_fail_stop();
+  }
+
+  parent_id = process->parent_id;
+  if (parent_id == 0) {
+    return;
+  }
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    struct process *parent = &process_table[index];
+
+    if (parent == process) {
+      continue;
+    }
+
+    spinlock_acquire(&parent->lock);
+    if (parent->state != PROCESS_UNUSED &&
+        parent->state != PROCESS_REAPING &&
+        parent->id == parent_id) {
+      if (parent->state == PROCESS_SLEEPING &&
+          parent->sleep_channel == parent) {
+        parent->sleep_channel = (void *)0;
+        parent->state = PROCESS_RUNNABLE;
+      }
+      spinlock_release(&parent->lock);
+      return;
+    }
+    spinlock_release(&parent->lock);
+  }
+
+  process_fail_stop();
 }
 
 void process_scheduler_complete_switch(
