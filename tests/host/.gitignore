@@ -1,0 +1,19 @@
+# 测试构建产物
+test-console
+test-uart
+test-usercopy
+test-mkfs
+test-buffer-cache
+test-bitmap
+test-inode
+test-directory
+test-path
+test-file-objects
+test-process-io
+test-file-syscalls
+test-user-runtime
+test-shell-parser
+minirv-*
+
+# 编译中间文件
+*.o

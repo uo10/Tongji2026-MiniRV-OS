@@ -9,6 +9,11 @@ dist/
 *.img
 *.iso
 *.map
+*.exe
+
+# Python cache
+__pycache__/
+*.py[cod]
 
 # Local tooling
 .vscode/
@@ -20,3 +25,5 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Local development journal (never commit)
+LOG.md

@@ -26,12 +26,21 @@ process_io 锁
         ↓
 file 引用锁
         ↓
+file I/O 睡眠锁
+        ↓
+文件系统 namespace 睡眠锁
+        ↓
 inode 锁
         ↓
 buffer cache 锁
         ↓
 块设备队列锁
 ```
+
+- `process_io` 锁内只摘取或安装引用，不执行文件关闭、磁盘 I/O 或用户复制。
+- file 引用锁只保护引用计数和槽位状态，不得跨睡眠持有。
+- file I/O 睡眠锁保护共享顺序偏移；`vfs_read_at` 不使用顺序偏移。
+- namespace 睡眠锁串行化路径查找后的创建、删除和链接数修改，不提供断电事务保证。
 
 ## 用户复制
 

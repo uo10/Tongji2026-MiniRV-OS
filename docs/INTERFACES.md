@@ -105,6 +105,9 @@
 | 接口 | 实现方 | 调用方 | 参数 | 返回值 | 所有权 | 可能睡眠 | 可能 I/O | 持锁调用 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `block_device_system_init` | B | A 启动流程 | 无 | `0` 或负数错误码 | 初始化块设备 | 否 | 是 | 不持外部锁 |
+| `block_device_capacity_blocks` | B | B 缓存与文件系统 | 无 | 初始化前为 `0`，否则为文件系统块数 | 不转移资源 | 否 | 否 | 允许，但调用方无需持锁 |
+| `block_device_read` | B | B 缓冲区缓存 | `block_number`、内核目标缓冲区 | `0` 或负数错误码 | 调用方保留缓冲区所有权 | 当前否 | 是 | 不允许持自旋锁 |
+| `block_device_write` | B | B 缓冲区缓存 | `block_number`、内核源缓冲区 | `0` 或负数错误码 | 调用方保留缓冲区所有权 | 当前否 | 是 | 不允许持自旋锁 |
 | `buffer_cache_system_init` | B | A 启动流程 | 无 | `0` 或负数错误码 | 初始化块缓存 | 否 | 可能 | 不持外部锁 |
 | `filesystem_init_early` | B | A 启动流程 | 无 | `0` 或负数错误码 | 初始化不可睡眠的文件系统状态 | 否 | 可能 | 不持外部锁 |
 | `filesystem_init_late` | B | 第一个可睡眠进程上下文 | 无 | `0` 或负数错误码 | 完成可睡眠的文件系统初始化 | 是 | 是 | 不允许持自旋锁 |
@@ -124,8 +127,8 @@
 | `process_io_create` | B | A 进程创建 | 无 | 新 I/O 上下文或空指针 | A 获得不透明上下文指针，内部资源归 B 管理 | 可能 | 否 | 不允许持自旋锁 |
 | `process_io_clone` | B | A 的 `fork` | `source` | 新 I/O 上下文或空指针 | 成功后复制文件和当前目录引用 | 可能 | 可能 | 不允许持自旋锁 |
 | `process_io_destroy` | B | A 的 `exit` 或创建失败回滚 | `io` | 无 | A 交出 I/O 上下文，B 关闭全部文件并释放当前目录 | 可能 | 可能 | 不允许持进程自旋锁 |
-| `process_io_install_file` | B | B 文件系统调用 | `io`、`file` | 文件描述符或负数错误码 | 成功后 I/O 上下文接管文件引用；失败时调用者仍持有 | 可能 | 否 | 不允许持自旋锁 |
-| `process_io_acquire_file` | B | B 文件系统调用 | `io`、`descriptor` | 新文件引用或空指针 | 调用者获得新文件引用，使用后必须释放 | 否 | 否 | 允许短暂持锁，但不得跨睡眠保存锁 |
+| `process_io_install_file` | B | B 文件系统调用 | `io`、`vfs_file` | 文件描述符或负数错误码 | 成功后 I/O 上下文接管文件引用；失败时调用者仍持有 | 可能 | 否 | 不允许持自旋锁 |
+| `process_io_acquire_file` | B | B 文件系统调用 | `io`、`descriptor` | 新 `vfs_file` 引用或空指针 | 调用者获得新文件引用，使用后必须释放 | 否 | 否 | 允许短暂持锁，但不得跨睡眠保存锁 |
 | `process_io_close_file` | B | B 文件系统调用或 A 回收路径 | `io`、`descriptor` | `0` 或负数错误码 | 描述符槽释放，文件引用减少 | 可能 | 可能 | 不允许持自旋锁 |
 
 ### 文件系统调用注册接口
@@ -133,3 +136,34 @@
 | 接口 | 实现方 | 调用方 | 参数 | 返回值 | 所有权 | 可能睡眠 | 可能 I/O | 持锁调用 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `file_syscalls_register` | B | A 启动流程 | 无 | `0` 或负数错误码 | 将 B 的处理函数注册到 A 的分发表 | 否 | 否 | 初始化期调用，不持外部锁 |
+
+## 文件系统调用用户 ABI
+
+系统调用编号定义在 `user/include/syscall_ids.h`，打开标志、文件类型和
+`struct minirv_file_stat` 定义在 `user/include/file.h`。
+
+| 系统调用 | 参数 | 成功返回 | 主要错误 |
+| --- | --- | --- | --- |
+| `read` | `fd, buffer, length` | 读取字节数 | `EBADF`, `EACCES`, `EFAULT` |
+| `write` | `fd, buffer, length` | 写入字节数 | `EBADF`, `EACCES`, `EFAULT`, `EPIPE` |
+| `open` | `path, flags` | 新 fd | `ENOENT`, `EISDIR`, `EMFILE`, `ENFILE` |
+| `close` | `fd` | `0` | `EBADF` |
+| `create` | `path` | 新的可读写 fd | `EISDIR`, `ENOSPC`, `EMFILE`, `ENFILE` |
+| `unlink` | `path` | `0` | `ENOENT`, `ENOTEMPTY`, `EBUSY` |
+| `mkdir` | `path` | `0` | `EEXIST`, `ENOSPC` |
+| `chdir` | `path` | `0` | `ENOENT`, `ENOTDIR` |
+| `dup` | `fd` | 新 fd | `EBADF`, `EMFILE` |
+| `pipe` | `fds[2]` | `0` | `EMFILE`, `ENFILE`, `EFAULT` |
+| `fstat` | `fd, stat` | `0` | `EBADF`, `EFAULT` |
+
+本阶段通用设备 inode 不对用户开放。`process_io_create` 默认安装 fd 0
+为控制台输入、fd 1 和 fd 2 为控制台输出。
+
+## 用户运行时 ABI
+
+- 用户程序只包含 `user/include/` 下的 ABI 头文件，不包含内核头文件。
+- `user/include/runtime.h` 提供带 `minirv_` 前缀的系统调用和最小基础库接口。
+- `user/include/limits.h` 冻结入口地址、栈对齐、命令长度、参数数量和管道级数。
+- 系统调用寄存器约定为 `a7=编号`、`a0-a5=参数`、`a0=返回值`。
+- `exec(path, argv)` 本阶段要求绝对路径；参数数组以空指针结束。
+- 用户态运行时不提供宿主 libc、动态链接、堆分配或浮点运行时。
