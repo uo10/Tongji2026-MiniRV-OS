@@ -14,7 +14,6 @@
 #define MINIRV_PROCESS_LIFECYCLE_TEST_HARTS 4
 #endif
 
-#define MINIRV_LIFECYCLE_TOP_PROCESSES 3U
 #define MINIRV_LIFECYCLE_STATUS_ADDRESS 0x4000ULL
 #define MINIRV_LIFECYCLE_INVALID_ADDRESS \
   VM_SV39_MAX_USER_ADDRESS
@@ -434,8 +433,12 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   }
   wait_forever();
 #else
-  while (process_count_state(PROCESS_ZOMBIE) !=
-         MINIRV_LIFECYCLE_TOP_PROCESSES) {
+  while (process_state_read(lifecycle_test_parent) !=
+             PROCESS_ZOMBIE ||
+         process_state_read(lifecycle_test_sleeper) !=
+             PROCESS_ZOMBIE ||
+         process_state_read(lifecycle_test_waker) !=
+             PROCESS_ZOMBIE) {
     (void)scheduler_run_once();
   }
 

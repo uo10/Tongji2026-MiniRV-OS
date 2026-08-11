@@ -7,6 +7,7 @@
 #include "../../include/base/error.h"
 #include "../arch/riscv/csr.h"
 #include "../scheduler/scheduler_internal.h"
+#include "../vm/vm_internal.h"
 
 #define PROCESS_PUBLIC \
   __attribute__((section(".text.process.public")))
@@ -79,6 +80,8 @@ static void clear_process_fields(struct process *process)
   process->user_trap_frame_page = (void *)0;
   process->user_trap_ready = 0;
   process->io = (struct process_io *)0;
+  process->io_destructor =
+      (process_io_destructor_t)0;
   process->sleep_channel = (void *)0;
   process->exit_status = 0;
   process->killed = 0;
@@ -151,7 +154,10 @@ static void rollback_allocating_process(
       process->address_space !=
           (struct address_space *)0 ||
       process->user_trap_frame_page != (void *)0 ||
-      process->user_trap_ready != 0) {
+      process->user_trap_ready != 0 ||
+      process->io != (struct process_io *)0 ||
+      process->io_destructor !=
+          (process_io_destructor_t)0) {
     process_fail_stop();
   }
 
@@ -166,6 +172,8 @@ static void release_process(
   struct address_space *address_space;
   void *kernel_stack;
   void *user_trap_frame_page;
+  struct process_io *io;
+  process_io_destructor_t io_destructor;
   process_id_t process_id;
   u32 index;
 
@@ -181,7 +189,9 @@ static void release_process(
       process->user_trap_ready > 1 ||
       ((process->user_trap_ready != 0) !=
        (process->user_trap_frame_page != (void *)0)) ||
-      process->io != (struct process_io *)0) {
+      ((process->io != (struct process_io *)0) !=
+       (process->io_destructor !=
+        (process_io_destructor_t)0))) {
     process_fail_stop();
   }
 
@@ -189,6 +199,8 @@ static void release_process(
   kernel_stack = process->kernel_stack;
   user_trap_frame_page =
       process->user_trap_frame_page;
+  io = process->io;
+  io_destructor = process->io_destructor;
   process_id = process->id;
   process->state = PROCESS_REAPING;
   process->address_space = (struct address_space *)0;
@@ -196,6 +208,9 @@ static void release_process(
   process->kernel_stack_top = 0;
   process->user_trap_frame_page = (void *)0;
   process->user_trap_ready = 0;
+  process->io = (struct process_io *)0;
+  process->io_destructor =
+      (process_io_destructor_t)0;
   spinlock_release(&process->lock);
 
   for (index = 0;
@@ -217,6 +232,9 @@ static void release_process(
   }
   spinlock_release(&process_table_lock);
 
+  if (io != (struct process_io *)0) {
+    io_destructor(io);
+  }
   address_space_destroy(address_space);
   if (user_trap_frame_page != (void *)0) {
     page_free(user_trap_frame_page);
@@ -267,12 +285,11 @@ void process_system_init(void)
   process_initialized = 1;
 }
 
-struct process *process_allocate(struct process *parent)
+static struct process *reserve_process(
+    struct process *parent)
 {
   struct process *process = (struct process *)0;
   process_id_t parent_id;
-  void *kernel_stack;
-  struct address_space *address_space;
   u32 index;
 
   require_initialized();
@@ -299,6 +316,49 @@ struct process *process_allocate(struct process *parent)
     return (struct process *)0;
   }
 
+  return process;
+}
+
+static void complete_process_allocation(
+    struct process *process,
+    void *kernel_stack,
+    struct address_space *address_space)
+{
+  validate_process_pointer(process);
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_ALLOCATING ||
+      kernel_stack == (void *)0 ||
+      address_space == (struct address_space *)0 ||
+      process->kernel_stack != (void *)0 ||
+      process->address_space !=
+          (struct address_space *)0 ||
+      process->user_trap_frame_page != (void *)0 ||
+      process->user_trap_ready != 0 ||
+      process->io != (struct process_io *)0 ||
+      process->io_destructor !=
+          (process_io_destructor_t)0) {
+    process_fail_stop();
+  }
+
+  process->kernel_stack = kernel_stack;
+  process->kernel_stack_top =
+      (vaddr_t)kernel_stack + MINIRV_PAGE_SIZE;
+  process->address_space = address_space;
+  process->state = PROCESS_EMBRYO;
+  spinlock_release(&process->lock);
+}
+
+struct process *process_allocate(struct process *parent)
+{
+  struct process *process = reserve_process(parent);
+  void *kernel_stack;
+  struct address_space *address_space;
+
+  if (process == (struct process *)0) {
+    return (struct process *)0;
+  }
+
   kernel_stack = page_alloc();
   if (kernel_stack == (void *)0) {
     rollback_allocating_process(process);
@@ -312,24 +372,85 @@ struct process *process_allocate(struct process *parent)
     return (struct process *)0;
   }
 
-  spinlock_acquire(&process->lock);
-  if (process->state != PROCESS_ALLOCATING ||
-      process->kernel_stack != (void *)0 ||
-      process->address_space !=
-          (struct address_space *)0 ||
-      process->user_trap_frame_page != (void *)0 ||
-      process->user_trap_ready != 0) {
-    process_fail_stop();
-  }
-
-  process->kernel_stack = kernel_stack;
-  process->kernel_stack_top =
-      (vaddr_t)kernel_stack + MINIRV_PAGE_SIZE;
-  process->address_space = address_space;
-  process->state = PROCESS_EMBRYO;
-  spinlock_release(&process->lock);
+  complete_process_allocation(
+      process, kernel_stack, address_space);
 
   return process;
+}
+
+i32 process_allocate_clone_user(
+    struct process *parent,
+    const struct address_space *source,
+    struct process **result)
+{
+  struct process *process;
+  struct address_space *address_space =
+      (struct address_space *)0;
+  void *kernel_stack;
+  i32 clone_result;
+
+  if (source == (const struct address_space *)0 ||
+      result == (struct process **)0) {
+    return MINIRV_EINVAL;
+  }
+  *result = (struct process *)0;
+
+  process = reserve_process(parent);
+  if (process == (struct process *)0) {
+    return MINIRV_ENOMEM;
+  }
+
+  kernel_stack = page_alloc();
+  if (kernel_stack == (void *)0) {
+    rollback_allocating_process(process);
+    return MINIRV_ENOMEM;
+  }
+
+  clone_result = address_space_clone_user(
+      source, &address_space);
+  if (clone_result != MINIRV_OK) {
+    if (address_space != (struct address_space *)0) {
+      process_fail_stop();
+    }
+    page_free(kernel_stack);
+    rollback_allocating_process(process);
+    return clone_result;
+  }
+
+  complete_process_allocation(
+      process, kernel_stack, address_space);
+  *result = process;
+  return MINIRV_OK;
+}
+
+i32 process_adopt_io(
+    struct process *process,
+    struct process_io *io,
+    process_io_destructor_t destructor)
+{
+  require_initialized();
+  if (process == (struct process *)0 ||
+      io == (struct process_io *)0 ||
+      destructor == (process_io_destructor_t)0) {
+    return MINIRV_EINVAL;
+  }
+
+  validate_process_pointer(process);
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_EMBRYO ||
+      process->running_hart != MINIRV_PROCESS_NO_HART ||
+      process->io != (struct process_io *)0 ||
+      process->io_destructor !=
+          (process_io_destructor_t)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EBUSY;
+  }
+
+  process->io = io;
+  process->io_destructor = destructor;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  return MINIRV_OK;
 }
 
 void process_abort(struct process *process)
@@ -567,6 +688,8 @@ PROCESS_PUBLIC
 void process_exit(i32 status)
 {
   struct process *process;
+  struct process_io *io;
+  process_io_destructor_t io_destructor;
 
   require_initialized();
   if (spinlock_held_count() != 0 ||
@@ -579,17 +702,30 @@ void process_exit(i32 status)
     process_fail_stop();
   }
 
-  spinlock_acquire(&process->lock);
-  if (process->io != (struct process_io *)0) {
-    process_fail_stop();
-  }
-  spinlock_release(&process->lock);
-
   spinlock_acquire(&process_wait_lock);
   if (process_has_children_locked(process) != 0) {
     process_fail_stop();
   }
+  spinlock_release(&process_wait_lock);
 
+  spinlock_acquire(&process->lock);
+  if ((process->io != (struct process_io *)0) !=
+      (process->io_destructor !=
+       (process_io_destructor_t)0)) {
+    process_fail_stop();
+  }
+  io = process->io;
+  io_destructor = process->io_destructor;
+  process->io = (struct process_io *)0;
+  process->io_destructor =
+      (process_io_destructor_t)0;
+  spinlock_release(&process->lock);
+
+  if (io != (struct process_io *)0) {
+    io_destructor(io);
+  }
+
+  spinlock_acquire(&process_wait_lock);
   scheduler_finish_current_locked(
       status,
       &process_wait_lock);

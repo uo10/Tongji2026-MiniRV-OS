@@ -19,6 +19,9 @@ enum process_state {
   PROCESS_REAPING
 };
 
+typedef void (*process_io_destructor_t)(
+    struct process_io *io);
+
 struct process {
   struct spinlock lock;
   enum process_state state;
@@ -30,6 +33,7 @@ struct process {
   void *user_trap_frame_page;
   u32 user_trap_ready;
   struct process_io *io;
+  process_io_destructor_t io_destructor;
   void *sleep_channel;
   i32 exit_status;
   u32 killed;
@@ -41,6 +45,16 @@ struct process {
 };
 
 struct process *process_allocate(struct process *parent);
+i32 process_allocate_clone_user(
+    struct process *parent,
+    const struct address_space *source,
+    struct process **result);
+
+i32 process_adopt_io(
+    struct process *process,
+    struct process_io *io,
+    process_io_destructor_t destructor);
+
 void process_abort(struct process *process);
 void process_reap(struct process *process);
 

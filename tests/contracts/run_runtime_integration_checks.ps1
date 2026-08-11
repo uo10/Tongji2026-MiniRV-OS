@@ -231,12 +231,9 @@ foreach ($object in $ioObjects) {
   Add-Symbols $ioUndefined (Get-SymbolNames $object $true)
 }
 
-$duplicates = @(
-  $ioDefined | Where-Object { $coreDefined.Contains($_) } |
-      Sort-Object
-)
-if ($duplicates.Count -ne 0) {
-  throw "A/B duplicate production symbols: $($duplicates -join ', ')"
+$coreUndefined = @(Get-SymbolNames $CoreElf $true)
+if ($coreUndefined.Count -ne 0) {
+  throw "Integrated production ELF has unresolved symbols: $($coreUndefined -join ', ')"
 }
 
 $available = [System.Collections.Generic.HashSet[string]]::new(
@@ -276,6 +273,7 @@ Assert-RequiredSymbols $coreDefined @(
   'process_current_id',
   'process_sleep',
   'process_wakeup',
+  'process_fork',
   'process_exit',
   'process_wait',
   'scheduler_system_init',
@@ -320,8 +318,7 @@ Assert-RequiredSymbols $ioDefined @(
 ) 'B I/O objects'
 
 foreach ($deferred in @(
-    'process_create_first_user',
-    'process_fork')) {
+    'process_create_first_user')) {
   if ($coreDefined.Contains($deferred)) {
     throw "Deferred A interface unexpectedly has a production definition: $deferred"
   }
@@ -341,7 +338,7 @@ if ($conflictMarkers.Count -ne 0) {
   throw 'Unresolved merge conflict markers remain in the repository.'
 }
 
-Write-Host 'A/B production symbol closure: PASS'
+Write-Host 'A/B integrated production link and symbol closure: PASS'
 Write-Host 'A/B required interface ownership: PASS'
 Write-Host 'Private include and temporary extern boundaries: PASS'
 Write-Host 'Transitional helper and conflict-marker audit: PASS'

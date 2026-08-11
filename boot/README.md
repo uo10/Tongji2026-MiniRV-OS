@@ -1,8 +1,8 @@
 # boot
 
 - 模块负责人：A
-- 当前状态：启动与 M/S 特权级切换基础已实现
-- 后续建议分支：`feat/a-boot`
+- 当前状态：启动、M/S 特权级切换与真实 A/B 生产镜像链接已实现
+- 当前扩展分支：`feat/a-fork`
 
 ## 模块职责
 
@@ -24,7 +24,7 @@
 - `linker.ld`：QEMU virt 上从 `0x80000000` 加载的 RV64 ELF 布局。
 - `kernel_main.c`：进入 S Mode 后的最小内核落点和 hart 在线状态。
 - `include/boot_config.h`：A 私有的启动地址、栈大小和 hart 数量配置。
-- `Makefile`：本模块独立构建和测试入口。
+- `Makefile`：A 模块测试入口，并将 A 核心对象与 B 的生产对象链接为统一内核镜像。
 
 ## 对外提供哪些接口
 
@@ -75,6 +75,7 @@ make -C boot test-process
 make -C boot test-process-lifecycle
 make -C boot test-scheduler
 make -C boot test-preemption
+make -C boot test-fork
 ```
 
 例如：
@@ -85,12 +86,12 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证。每组测试均包含故障注入或反向检查。
+`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证；fork 测试验证父子返回语义、Trap 上下文清理、地址空间隔离、I/O 引用生命周期及多阶段失败回滚。每组测试均包含故障注入或反向检查。
 
 ## 验收标准
 
 - RV64 freestanding ELF 能独立链接，入口为 `0x80000000`，不存在未解析符号。
 - QEMU 4-hart 正向启动测试退出码为 0。
 - 故障注入镜像必须被反向测试判定为失败。
-- 实现不依赖宿主 libc，不直接包含 `kernel/io` 私有头文件。
+- 实现不依赖宿主 libc，A 源码不直接包含 `kernel/io` 私有头文件；生产 ELF 通过公共契约链接真实 B 对象。
 - 后续扩展 `kernel_main` 时必须保持 `docs/INTEGRATION.md` 的公共初始化顺序。

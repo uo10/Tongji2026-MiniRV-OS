@@ -60,12 +60,12 @@ function Assert-LifecycleSymbols {
   $requiredSymbols = @(
     'process_sleep',
     'process_wakeup',
+    'process_fork',
     'process_exit',
     'process_wait'
   )
   $deferredSymbols = @(
-    'process_create_first_user',
-    'process_fork'
+    'process_create_first_user'
   )
 
   foreach ($symbol in $requiredSymbols) {
@@ -175,5 +175,5 @@ Write-Host "QEMU sleep-without-lock fail-stop: PASS"
 Write-Host "QEMU null-channel sleep fail-stop: PASS"
 Write-Host "QEMU wait-with-lock fail-stop: PASS"
 Write-Host "QEMU exit-with-lock fail-stop: PASS"
-Write-Host "QEMU unintegrated process-io exit fail-stop: PASS"
+Write-Host "QEMU malformed process-io ownership fail-stop: PASS"
 Write-Host "QEMU live-child exit fail-stop: PASS"

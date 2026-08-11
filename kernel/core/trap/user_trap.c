@@ -28,6 +28,10 @@ extern void user_trap_return_asm(vaddr_t trap_frame_address,
 
 static volatile u32 trap_user_initialized;
 
+_Static_assert(
+    sizeof(struct user_trap_frame) % sizeof(u64) == 0,
+    "user Trap frame must be word-copyable");
+
 static void clear_page(void *page)
 {
   u64 *words = (u64 *)page;
@@ -224,6 +228,189 @@ i32 trap_prepare_process(struct process *process,
   riscv_memory_fence();
   spinlock_release(&process->lock);
   return MINIRV_OK;
+}
+
+static void clone_user_trap_frame(
+    struct user_trap_frame *destination,
+    const struct user_trap_frame *source,
+    struct address_space *destination_space)
+{
+  u64 *destination_words = (u64 *)destination;
+  const u64 *source_words = (const u64 *)source;
+  usize index;
+
+  for (index = 0;
+       index < sizeof(*destination) / sizeof(u64);
+       ++index) {
+    destination_words[index] = source_words[index];
+  }
+
+  destination->kernel_satp = 0;
+  destination->kernel_stack_pointer = 0;
+  destination->kernel_trap_handler = 0;
+  destination->kernel_hart_id =
+      MINIRV_PROCESS_NO_HART;
+  destination->user_satp =
+      address_space_satp(destination_space);
+  destination->a0 = 0;
+  destination->kernel_global_pointer = 0;
+
+  for (index = 0;
+       index < MINIRV_SYSCALL_ARGUMENT_COUNT;
+       ++index) {
+    destination->syscall.arguments[index] = 0;
+  }
+  destination->syscall.syscall_id = 0;
+  destination->syscall.return_value = 0;
+  destination->syscall.address_space =
+      destination_space;
+  destination->syscall.active = 0;
+  destination->syscall.dispatching = 0;
+  destination->syscall.attached_hart =
+      MINIRV_SYSCALL_NO_HART;
+  destination->magic = MINIRV_TRAP_FRAME_MAGIC_VALUE;
+}
+
+i32 trap_clone_process(struct process *source,
+                       struct process *destination)
+{
+  struct user_trap_frame *source_frame;
+  struct user_trap_frame *destination_frame;
+  struct address_space *source_space;
+  struct address_space *destination_space;
+  paddr_t physical_address;
+  u64 permissions;
+  i32 result;
+
+  if (trap_user_initialized == 0 ||
+      source == (struct process *)0 ||
+      destination == (struct process *)0 ||
+      source == destination ||
+      process_current() != source) {
+    return MINIRV_EINVAL;
+  }
+
+  spinlock_acquire(&source->lock);
+  if (source->state != PROCESS_RUNNING ||
+      source->address_space ==
+          (struct address_space *)0 ||
+      source->user_trap_ready != 1 ||
+      source->user_trap_frame_page == (void *)0 ||
+      source->scheduler_context_ready == 0) {
+    spinlock_release(&source->lock);
+    return MINIRV_EBUSY;
+  }
+  source_space = source->address_space;
+  source_frame = (struct user_trap_frame *)
+      source->user_trap_frame_page;
+  spinlock_release(&source->lock);
+
+  if (source_frame->magic !=
+          MINIRV_TRAP_FRAME_MAGIC_VALUE ||
+      source_frame->user_satp !=
+          address_space_satp(source_space) ||
+      source_frame->syscall.address_space !=
+          source_space) {
+    return MINIRV_EFAULT;
+  }
+
+  spinlock_acquire(&destination->lock);
+  if (destination->state != PROCESS_EMBRYO ||
+      destination->address_space ==
+          (struct address_space *)0 ||
+      destination->kernel_stack == (void *)0 ||
+      destination->kernel_stack_top == 0 ||
+      destination->running_hart !=
+          MINIRV_PROCESS_NO_HART ||
+      destination->scheduler_context_ready != 0 ||
+      destination->user_trap_ready != 0 ||
+      destination->user_trap_frame_page != (void *)0) {
+    spinlock_release(&destination->lock);
+    return MINIRV_EBUSY;
+  }
+
+  destination_space = destination->address_space;
+  if (source_frame->user_program_counter >=
+          VM_USER_ADDRESS_LIMIT ||
+      (source_frame->user_program_counter & 1ULL) != 0 ||
+      source_frame->sp == 0 ||
+      source_frame->sp > VM_USER_ADDRESS_LIMIT ||
+      (source_frame->sp & 0xFULL) != 0 ||
+      address_space_query(
+          destination_space,
+          source_frame->user_program_counter,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_EXECUTE) == 0 ||
+      address_space_query(
+          destination_space,
+          source_frame->sp - 1ULL,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_READ | VM_PAGE_WRITE) == 0) {
+    spinlock_release(&destination->lock);
+    return MINIRV_EFAULT;
+  }
+
+  destination_frame =
+      (struct user_trap_frame *)page_alloc();
+  if (destination_frame ==
+      (struct user_trap_frame *)0) {
+    spinlock_release(&destination->lock);
+    return MINIRV_ENOMEM;
+  }
+
+  clone_user_trap_frame(
+      destination_frame,
+      source_frame,
+      destination_space);
+  result = address_space_map_page(
+      destination_space,
+      VM_TRAMPOLINE_ADDRESS,
+      (paddr_t)(vaddr_t)__trampoline_start,
+      VM_PAGE_READ | VM_PAGE_EXECUTE,
+      0);
+  if (result != MINIRV_OK) {
+    page_free(destination_frame);
+    spinlock_release(&destination->lock);
+    return result;
+  }
+
+  result = address_space_map_page(
+      destination_space,
+      VM_TRAP_FRAME_ADDRESS,
+      (paddr_t)(vaddr_t)destination_frame,
+      VM_PAGE_READ | VM_PAGE_WRITE,
+      0);
+  if (result != MINIRV_OK) {
+    (void)address_space_unmap_page(
+        destination_space, VM_TRAMPOLINE_ADDRESS);
+    page_free(destination_frame);
+    spinlock_release(&destination->lock);
+    return result;
+  }
+
+  destination->user_trap_frame_page =
+      destination_frame;
+  destination->user_trap_ready = 1;
+  riscv_memory_fence();
+  spinlock_release(&destination->lock);
+  return MINIRV_OK;
+}
+
+__attribute__((noreturn))
+void trap_enter_user_process(void *argument)
+{
+  if (argument != (void *)0) {
+    trap_fail_stop();
+  }
+
+  trap_return_to_user();
+  trap_fail_stop();
 }
 
 static struct user_trap_frame *current_user_trap_frame(
