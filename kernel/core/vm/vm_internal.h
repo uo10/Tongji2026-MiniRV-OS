@@ -49,6 +49,10 @@ i32 address_space_allocate_user(struct address_space *space,
                                 usize length,
                                 u64 permissions);
 
+i32 address_space_clone_user(
+    const struct address_space *source,
+    struct address_space **result);
+
 i32 address_space_query(struct address_space *space,
                         vaddr_t virtual_address,
                         paddr_t *physical_address,

@@ -22,6 +22,12 @@
 #define PTE_DIRTY (1ULL << 7)
 #define PTE_OWNED (1ULL << 8)
 #define PTE_LEAF_MASK (PTE_READ | PTE_WRITE | PTE_EXECUTE)
+#define PTE_FLAGS_MASK ((1ULL << 10) - 1ULL)
+#define PTE_PPN_MASK (((1ULL << 44) - 1ULL) << 10)
+#define PTE_ALLOWED_MASK (PTE_FLAGS_MASK | PTE_PPN_MASK)
+#define PTE_SUPPORTED_LEAF_FLAGS \
+  (PTE_VALID | PTE_READ | PTE_WRITE | PTE_EXECUTE | \
+   PTE_USER | PTE_ACCESSED | PTE_DIRTY | PTE_OWNED)
 
 #define SATP_MODE_SHIFT 60ULL
 
@@ -108,6 +114,27 @@ static u64 vm_permissions_from_pte(u64 entry)
   }
 
   return permissions;
+}
+
+static int physical_page_is_ram(paddr_t physical_address)
+{
+  return physical_address >= MINIRV_MEMORY_PHYSICAL_START &&
+         physical_address <=
+             MINIRV_MEMORY_PHYSICAL_END - MINIRV_PAGE_SIZE;
+}
+
+static void copy_page(void *destination,
+                      const void *source)
+{
+  u64 *destination_words = (u64 *)destination;
+  const u64 *source_words = (const u64 *)source;
+  usize index;
+
+  for (index = 0;
+       index < MINIRV_PAGE_SIZE / sizeof(u64);
+       ++index) {
+    destination_words[index] = source_words[index];
+  }
 }
 
 __attribute__((noreturn))
@@ -303,6 +330,157 @@ i32 address_space_allocate_user(struct address_space *space,
     mapped += MINIRV_PAGE_SIZE;
   }
 
+  return MINIRV_OK;
+}
+
+static i32 clone_user_page_table(
+    const page_table_entry_t *source_table,
+    i32 level,
+    vaddr_t virtual_prefix,
+    struct address_space *destination)
+{
+  u64 index;
+
+  if (source_table == (const page_table_entry_t *)0 ||
+      destination == (struct address_space *)0 ||
+      level < 0 || level > 2) {
+    return MINIRV_EFAULT;
+  }
+
+  for (index = 0;
+       index < SV39_ENTRIES_PER_TABLE;
+       ++index) {
+    u64 entry = source_table[index];
+    u64 shift =
+        SV39_PAGE_SHIFT + (u64)level * SV39_LEVEL_BITS;
+    vaddr_t virtual_address =
+        virtual_prefix | (index << shift);
+    paddr_t physical_address;
+
+    if ((entry & PTE_VALID) == 0) {
+      continue;
+    }
+
+    if ((entry & ~PTE_ALLOWED_MASK) != 0) {
+      return MINIRV_EFAULT;
+    }
+
+    if (virtual_address >= VM_SV39_MAX_USER_ADDRESS) {
+      return MINIRV_EFAULT;
+    }
+
+    physical_address = physical_from_pte(entry);
+    if (physical_page_is_ram(physical_address) == 0) {
+      return MINIRV_EFAULT;
+    }
+
+    if (pte_is_leaf(entry) == 0) {
+      const page_table_entry_t *child;
+      i32 clone_result;
+
+      if (level == 0 ||
+          (entry & PTE_FLAGS_MASK) != PTE_VALID) {
+        return MINIRV_EFAULT;
+      }
+
+      child = (const page_table_entry_t *)(vaddr_t)
+          physical_address;
+      clone_result = clone_user_page_table(
+          child,
+          level - 1,
+          virtual_address,
+          destination);
+      if (clone_result != MINIRV_OK) {
+        return clone_result;
+      }
+      continue;
+    }
+
+    if (level != 0 ||
+        (entry & PTE_FLAGS_MASK &
+         ~PTE_SUPPORTED_LEAF_FLAGS) != 0 ||
+        ((entry & PTE_WRITE) != 0 &&
+         (entry & PTE_READ) == 0)) {
+      return MINIRV_EFAULT;
+    }
+
+    if ((entry & PTE_USER) != 0) {
+      void *destination_page;
+      i32 map_result;
+
+      if (virtual_address >= VM_USER_ADDRESS_LIMIT) {
+        return MINIRV_EFAULT;
+      }
+
+      destination_page = page_alloc();
+      if (destination_page == (void *)0) {
+        return MINIRV_ENOMEM;
+      }
+
+      copy_page(
+          destination_page,
+          (const void *)(vaddr_t)physical_address);
+      map_result = address_space_map_page(
+          destination,
+          virtual_address,
+          (paddr_t)(vaddr_t)destination_page,
+          vm_permissions_from_pte(entry),
+          1);
+      if (map_result != MINIRV_OK) {
+        page_free(destination_page);
+        return map_result;
+      }
+    }
+  }
+
+  return MINIRV_OK;
+}
+
+i32 address_space_clone_user(
+    const struct address_space *source,
+    struct address_space **result)
+{
+  struct address_space *destination;
+  i32 clone_result;
+
+  if (result == (struct address_space **)0) {
+    return MINIRV_EINVAL;
+  }
+  *result = (struct address_space *)0;
+
+  if (vm_initialized == 0 ||
+      source == (const struct address_space *)0 ||
+      ((vaddr_t)source &
+       (MINIRV_PAGE_SIZE - 1ULL)) != 0 ||
+      physical_page_is_ram(
+          (paddr_t)(vaddr_t)source) == 0) {
+    return MINIRV_EINVAL;
+  }
+
+  if (source->metadata_page != (const void *)source ||
+      source->root == (page_table_entry_t *)0 ||
+      ((vaddr_t)source->root &
+       (MINIRV_PAGE_SIZE - 1ULL)) != 0 ||
+      physical_page_is_ram(
+          (paddr_t)(vaddr_t)source->root) == 0 ||
+      source->is_kernel != 0) {
+    return MINIRV_EINVAL;
+  }
+
+  destination = address_space_create();
+  if (destination == (struct address_space *)0) {
+    return MINIRV_ENOMEM;
+  }
+
+  clone_result = clone_user_page_table(
+      source->root, 2, 0, destination);
+  if (clone_result != MINIRV_OK) {
+    address_space_destroy(destination);
+    return clone_result;
+  }
+
+  riscv_memory_fence();
+  *result = destination;
   return MINIRV_OK;
 }
 

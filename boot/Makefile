@@ -15,6 +15,8 @@ MEMORY_NEGATIVE_ELF := $(BUILD_DIR)/memory-negative.elf
 MEMORY_DOUBLE_FREE_ELF := $(BUILD_DIR)/memory-double-free.elf
 VM_SMOKE_ELF := $(BUILD_DIR)/vm-smoke.elf
 VM_NEGATIVE_ELF := $(BUILD_DIR)/vm-negative.elf
+VM_CLONE_SMOKE_ELF := $(BUILD_DIR)/vm-clone-smoke.elf
+VM_CLONE_NEGATIVE_ELF := $(BUILD_DIR)/vm-clone-negative.elf
 SYNC_SMOKE_ELF := $(BUILD_DIR)/sync-smoke.elf
 SYNC_NEGATIVE_ELF := $(BUILD_DIR)/sync-negative.elf
 SYNC_DOUBLE_ACQUIRE_ELF := $(BUILD_DIR)/sync-double-acquire.elf
@@ -141,7 +143,7 @@ ASFLAGS := $(COMMON_FLAGS)
 LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
-.PHONY: all test test-boot test-memory test-vm test-sync \
+.PHONY: all test test-boot test-memory test-vm test-vm-clone test-sync \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler test-user-trap \
@@ -149,7 +151,7 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 
 all: $(PRODUCTION_ELF)
 
-test: test-boot test-memory test-vm test-sync test-sleeplock \
+test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler test-user-trap \
@@ -184,6 +186,16 @@ test-vm: $(PRODUCTION_ELF) $(VM_SMOKE_ELF) $(VM_NEGATIVE_ELF)
 		-ProductionElf "$(PRODUCTION_ELF)" \
 		-SmokeElf "$(VM_SMOKE_ELF)" \
 		-NegativeElf "$(VM_NEGATIVE_ELF)"
+
+test-vm-clone: $(PRODUCTION_ELF) $(VM_CLONE_SMOKE_ELF) \
+		$(VM_CLONE_NEGATIVE_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/vm/tests/run_vm_clone_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(VM_CLONE_SMOKE_ELF)" \
+		-NegativeElf "$(VM_CLONE_NEGATIVE_ELF)"
 
 test-sync: $(PRODUCTION_ELF) $(SYNC_SMOKE_ELF) \
 		$(SYNC_NEGATIVE_ELF) $(SYNC_DOUBLE_ACQUIRE_ELF) \
@@ -694,6 +706,20 @@ $(BUILD_DIR)/vm_negative.o: ../kernel/core/vm/tests/vm_smoke.c \
 		include/linker_symbols.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_VM_TEST_HARTS=4 \
 		-DMINIRV_VM_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/vm_clone_smoke.o: \
+		../kernel/core/vm/tests/vm_clone_smoke.c \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/sync/sync_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_VM_CLONE_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/vm_clone_negative.o: \
+		../kernel/core/vm/tests/vm_clone_smoke.c \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/core/sync/sync_internal.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_VM_CLONE_TEST_HARTS=4 \
+		-DMINIRV_VM_CLONE_TEST_FORCE_FAILURE -c $< -o $@
 
 $(BUILD_DIR)/sync_smoke.o: ../kernel/core/sync/tests/sync_smoke.c \
 		../kernel/core/sync/sync_internal.h \
@@ -1289,6 +1315,24 @@ $(VM_NEGATIVE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
 		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/vm_negative.o -o $@
+
+$(VM_CLONE_SMOKE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_clone_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_clone_smoke.o -o $@
+
+$(VM_CLONE_NEGATIVE_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
+		$(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_clone_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+		$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/vm_clone_negative.o -o $@
 
 $(SYNC_SMOKE_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
 		$(BUILD_DIR)/sync_smoke.o linker.ld

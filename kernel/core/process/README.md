@@ -116,5 +116,5 @@ EMBRYO  -> REAPING -> UNUSED
 
 - B 的 `process_io` 可用后，在 PCB 锁外接入创建、复制和销毁流程。
 - `process_create_first_user` 可用后建立系统回收者，并为退出进程实现子进程重新托管。
-- 在地址空间复制和 I/O 克隆均可用后实现 `process_fork`。
+- A 的用户地址空间深复制已由 `address_space_clone_user` 提供；待 B 的 `process_io_clone` 合入 A/B 集成基线后实现 `process_fork`。
 - 文件系统和用户运行时可用后加载 ELF，并通过已完成的用户 Trap 路径创建首个用户进程。
