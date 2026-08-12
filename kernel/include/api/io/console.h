@@ -5,6 +5,7 @@
 
 void uart_init_early(void);
 void uart_put_char(i32 character);
+void uart_handle_interrupt(void);
 
 void console_system_init(void);
 

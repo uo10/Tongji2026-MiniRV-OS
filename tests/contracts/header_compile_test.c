@@ -27,6 +27,11 @@
 
 _Static_assert(MINIRV_SYS_KILL == 18,
                "kill syscall ABI number changed");
+_Static_assert(
+    _Generic(&uart_handle_interrupt,
+             void (*)(void): 1,
+             default: 0),
+    "uart interrupt handler signature changed");
 
 int main(void)
 {

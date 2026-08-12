@@ -109,9 +109,14 @@
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `uart_init_early` | B | A 启动流程 | 无 | 无 | 初始化 UART 设备 | 否 | 是 | 启动早期调用，不持锁 |
 | `uart_put_char` | B | A 日志模块 | `character` | 无 | 不转移 | 否 | 是 | 允许 panic/早期路径调用，普通路径避免在自旋锁下长时间输出 |
+| `uart_handle_interrupt` | B | A Trap/外部中断分发 | 无 | 无 | 不转移；A 保留 PLIC claim/complete 责任，B 只消费 UART 接收数据 | 否 | 是 | 仅允许在 UART 外部中断上下文中调用；调用方不得持自旋锁 |
 | `console_system_init` | B | A 启动流程 | 无 | 无 | 初始化控制台状态 | 否 | 是 | 不持外部锁 |
 | `console_read` | B | 文件类系统调用或 A 测试路径 | `user_destination`、`length` | 读取字节数或负数错误码 | 不转移，写入用户缓冲区 | 是 | 是 | 不允许持自旋锁 |
 | `console_write` | B | 文件类系统调用或 A 日志桥接路径 | `user_source`、`length` | 写入字节数或负数错误码 | 不转移，读取用户缓冲区 | 可能 | 是 | 不允许持自旋锁 |
+
+`uart_handle_interrupt` 不读取、声明或完成 PLIC 中断源。A 必须先确认 claim
+结果为 UART 源，调用该函数消费当前可用字符，并在函数返回后完成同一个 PLIC
+中断源。该函数可以获取 B 的控制台自旋锁并唤醒等待输入的进程，但不得睡眠。
 
 ### 存储初始化接口
 
