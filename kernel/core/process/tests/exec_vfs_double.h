@@ -4,6 +4,7 @@
 #include "../../../include/base/types.h"
 
 void exec_test_vfs_reset(void);
+void exec_test_vfs_fail_next_read(void);
 u64 exec_test_vfs_open_count(void);
 u64 exec_test_vfs_close_count(void);
 u64 exec_test_vfs_live_count(void);

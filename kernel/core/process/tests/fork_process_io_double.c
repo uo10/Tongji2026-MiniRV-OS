@@ -13,10 +13,12 @@ _Static_assert(
     "fork test I/O record must fit in one page");
 
 static volatile u64 fork_io_clone_calls;
+static volatile u64 fork_io_create_calls;
 static volatile u64 fork_io_destroy_calls;
 static volatile u64 fork_io_live_objects;
 static volatile u64 fork_io_errors;
 static volatile u64 fork_io_fail_clone;
+static volatile u64 fork_io_fail_create;
 
 static u64 atomic_add(volatile u64 *address, i64 value)
 {
@@ -47,11 +49,18 @@ static struct process_io *allocate_io_record(void)
 
 void fork_test_io_reset(void)
 {
+  fork_io_create_calls = 0;
   fork_io_clone_calls = 0;
   fork_io_destroy_calls = 0;
   fork_io_live_objects = 0;
   fork_io_errors = 0;
   fork_io_fail_clone = 0;
+  fork_io_fail_create = 0;
+}
+
+void fork_test_io_fail_next_create(void)
+{
+  fork_io_fail_create = 1;
 }
 
 void fork_test_io_fail_next_clone(void)
@@ -61,6 +70,17 @@ void fork_test_io_fail_next_clone(void)
 
 struct process_io *fork_test_io_create_source(void)
 {
+  return allocate_io_record();
+}
+
+struct process_io *process_io_create(void)
+{
+  (void)atomic_add(&fork_io_create_calls, 1);
+  if (fork_io_fail_create != 0) {
+    fork_io_fail_create = 0;
+    return (struct process_io *)0;
+  }
+
   return allocate_io_record();
 }
 
@@ -105,6 +125,11 @@ void process_io_destroy(struct process_io *io)
 u64 fork_test_io_clone_count(void)
 {
   return fork_io_clone_calls;
+}
+
+u64 fork_test_io_create_count(void)
+{
+  return fork_io_create_calls;
 }
 
 u64 fork_test_io_destroy_count(void)

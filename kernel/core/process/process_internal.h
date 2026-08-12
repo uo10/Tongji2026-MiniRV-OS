@@ -55,6 +55,13 @@ i32 process_adopt_io(
     struct process_io *io,
     process_io_destructor_t destructor);
 
+i32 process_adopt_current_io(
+    struct process_io *io,
+    process_io_destructor_t destructor);
+
+i32 process_detach_current_io(
+    struct process_io *expected_io);
+
 void process_abort(struct process *process);
 void process_reap(struct process *process);
 

@@ -10,11 +10,25 @@
 #include "../kernel/include/api/core/syscall.h"
 #include "../kernel/include/api/core/trap.h"
 #include "../kernel/include/api/core/memory.h"
+#include "../kernel/include/api/io/console.h"
+#include "../kernel/include/api/io/file_syscalls.h"
+#include "../kernel/include/api/io/storage.h"
+#include "../kernel/include/base/error.h"
 #include "../kernel/include/base/types.h"
 
 volatile paddr_t boot_primary_device_tree;
 volatile u8 boot_hart_online[MINIRV_BOOT_MAX_HARTS];
 static volatile u32 boot_address_space_ready;
+
+__attribute__((noreturn))
+static void boot_fail_stop(void)
+{
+  (void)riscv_interrupt_disable();
+
+  for (;;) {
+    riscv_wait_for_interrupt();
+  }
+}
 
 __attribute__((noreturn))
 void kernel_main(u64 hart_id, paddr_t device_tree_address)
@@ -23,6 +37,7 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
 
   if (hart_id == 0) {
     boot_primary_device_tree = device_tree_address;
+    uart_init_early();
     memory_system_init();
     vm_system_init();
     interrupt_system_init();
@@ -30,12 +45,18 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     scheduler_system_init();
     trap_system_init();
     syscall_system_init();
-    if (process_syscalls_register() != 0) {
-      for (;;) {
-        riscv_wait_for_interrupt();
-      }
+    if (process_syscalls_register() != MINIRV_OK) {
+      boot_fail_stop();
     }
     trap_user_system_init();
+    console_system_init();
+    if (block_device_system_init() != MINIRV_OK ||
+        buffer_cache_system_init() != MINIRV_OK ||
+        filesystem_init_early() != MINIRV_OK ||
+        file_syscalls_register() != MINIRV_OK) {
+      boot_fail_stop();
+    }
+    process_create_first_user();
     riscv_memory_fence();
     boot_address_space_ready = 1;
   } else {

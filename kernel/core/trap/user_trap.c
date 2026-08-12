@@ -449,6 +449,140 @@ static void reset_exec_user_registers(
   frame->magic = MINIRV_TRAP_FRAME_MAGIC_VALUE;
 }
 
+i32 trap_prepare_current_process(
+    struct process *process,
+    struct address_space *new_space,
+    vaddr_t entry_address,
+    vaddr_t stack_pointer,
+    u32 argument_count,
+    vaddr_t argument_vector,
+    struct address_space **replaced_space)
+{
+  struct user_trap_frame *frame;
+  struct address_space *old_space;
+  paddr_t physical_address;
+  u64 permissions;
+  i32 result;
+
+  if (trap_user_initialized == 0 ||
+      process == (struct process *)0 ||
+      new_space == (struct address_space *)0 ||
+      replaced_space == (struct address_space **)0 ||
+      process_current() != process ||
+      argument_count > MINIRV_USER_MAX_ARGUMENTS ||
+      entry_address >= VM_USER_ADDRESS_LIMIT ||
+      (entry_address & 1ULL) != 0 ||
+      stack_pointer == 0 ||
+      stack_pointer >= VM_USER_ADDRESS_LIMIT ||
+      (stack_pointer &
+       (MINIRV_USER_STACK_ALIGNMENT - 1ULL)) != 0 ||
+      argument_vector != stack_pointer ||
+      (argument_vector & (sizeof(vaddr_t) - 1ULL)) != 0) {
+    return MINIRV_EINVAL;
+  }
+  *replaced_space = (struct address_space *)0;
+
+  if (address_space_query(
+          new_space,
+          entry_address,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_EXECUTE) == 0 ||
+      address_space_query(
+          new_space,
+          stack_pointer,
+          &physical_address,
+          &permissions) != MINIRV_OK ||
+      permissions_include(
+          permissions,
+          VM_PAGE_USER | VM_PAGE_READ | VM_PAGE_WRITE) == 0) {
+    return MINIRV_EFAULT;
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != trap_current_cpu_id() ||
+      process->address_space ==
+          (struct address_space *)0 ||
+      process->address_space == new_space ||
+      process->scheduler_context_ready != 1 ||
+      process->user_trap_ready != 0 ||
+      process->user_trap_frame_page != (void *)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EBUSY;
+  }
+  old_space = process->address_space;
+  spinlock_release(&process->lock);
+
+  frame = (struct user_trap_frame *)page_alloc();
+  if (frame == (struct user_trap_frame *)0) {
+    return MINIRV_ENOMEM;
+  }
+  clear_page(frame);
+
+  result = address_space_map_page(
+      new_space,
+      VM_TRAMPOLINE_ADDRESS,
+      (paddr_t)(vaddr_t)__trampoline_start,
+      VM_PAGE_READ | VM_PAGE_EXECUTE,
+      0);
+  if (result != MINIRV_OK) {
+    page_free(frame);
+    return result;
+  }
+
+  result = address_space_map_page(
+      new_space,
+      VM_TRAP_FRAME_ADDRESS,
+      (paddr_t)(vaddr_t)frame,
+      VM_PAGE_READ | VM_PAGE_WRITE,
+      0);
+  if (result != MINIRV_OK) {
+    (void)address_space_unmap_page(
+        new_space, VM_TRAMPOLINE_ADDRESS);
+    page_free(frame);
+    return result;
+  }
+
+  reset_exec_user_registers(
+      frame,
+      entry_address,
+      stack_pointer,
+      argument_vector);
+  frame->a0 = argument_count;
+  frame->user_satp = address_space_satp(new_space);
+  frame->syscall.address_space = new_space;
+  frame->syscall.attached_hart =
+      MINIRV_SYSCALL_NO_HART;
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != trap_current_cpu_id() ||
+      process->address_space != old_space ||
+      process->scheduler_context_ready != 1 ||
+      process->user_trap_ready != 0 ||
+      process->user_trap_frame_page != (void *)0) {
+    spinlock_release(&process->lock);
+    (void)address_space_unmap_page(
+        new_space, VM_TRAP_FRAME_ADDRESS);
+    (void)address_space_unmap_page(
+        new_space, VM_TRAMPOLINE_ADDRESS);
+    page_free(frame);
+    return MINIRV_EBUSY;
+  }
+
+  process->address_space = new_space;
+  process->user_trap_frame_page = frame;
+  process->user_trap_ready = 1;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+
+  *replaced_space = old_space;
+  return MINIRV_OK;
+}
+
 i32 trap_exec_process(
     struct process *process,
     struct address_space *new_space,

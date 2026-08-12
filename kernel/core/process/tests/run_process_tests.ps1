@@ -61,21 +61,13 @@ function Assert-ProcessSymbols {
     'process_wakeup',
     'process_fork',
     'process_exit',
-    'process_wait'
-  )
-  $deferredSymbols = @(
+    'process_wait',
     'process_create_first_user'
   )
 
   foreach ($symbol in $requiredSymbols) {
     if ($definedNames -notcontains $symbol) {
       throw "Missing required process foundation symbol: $symbol"
-    }
-  }
-
-  foreach ($symbol in $deferredSymbols) {
-    if ($definedNames -contains $symbol) {
-      throw "Deferred process symbol unexpectedly has an implementation: $symbol"
     }
   }
 

@@ -69,6 +69,7 @@ function Assert-ExecSymbols {
   $productionNames = Get-DefinedNames $ProductionElf
   $requiredProduction = @(
     'process_fork',
+    'process_create_first_user',
     'process_exec_syscall',
     'process_syscalls_register',
     'vfs_open_kernel',
@@ -82,9 +83,6 @@ function Assert-ExecSymbols {
     if ($productionNames -notcontains $symbol) {
       throw "Missing production exec dependency: $symbol"
     }
-  }
-  if ($productionNames -contains 'process_create_first_user') {
-    throw 'Deferred first-user interface unexpectedly has an implementation.'
   }
   if ($productionNames -contains 'exec_test_vfs_reset' -or
       $productionNames -contains 'fork_test_io_reset') {

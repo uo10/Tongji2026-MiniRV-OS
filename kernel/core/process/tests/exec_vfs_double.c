@@ -62,6 +62,7 @@ static volatile u64 exec_vfs_opens;
 static volatile u64 exec_vfs_closes;
 static volatile u64 exec_vfs_live;
 static volatile u64 exec_vfs_errors;
+static volatile u64 exec_vfs_fail_read;
 
 static const u8 exec_test_data[EXEC_TEST_DATA_SIZE] = {
     0x88, 0x77, 0x66, 0x55,
@@ -201,6 +202,12 @@ void exec_test_vfs_reset(void)
   exec_vfs_closes = 0;
   exec_vfs_live = 0;
   exec_vfs_errors = 0;
+  exec_vfs_fail_read = 0;
+}
+
+void exec_test_vfs_fail_next_read(void)
+{
+  exec_vfs_fail_read = 1;
 }
 
 i32 vfs_open_kernel(const char *path,
@@ -214,7 +221,8 @@ i32 vfs_open_kernel(const char *path,
     return MINIRV_EINVAL;
   }
 
-  if (strings_equal(path, "/exec-good") != 0) {
+  if (strings_equal(path, "/exec-good") != 0 ||
+      strings_equal(path, "/init") != 0) {
     kind = EXEC_TEST_FILE_GOOD;
   } else if (strings_equal(path, "/exec-bad-magic") != 0) {
     kind = EXEC_TEST_FILE_BAD_MAGIC;
@@ -265,6 +273,11 @@ isize vfs_read_at(struct vfs_file *file,
       (kernel_buffer == (void *)0 && length != 0)) {
     ++exec_vfs_errors;
     return MINIRV_EINVAL;
+  }
+
+  if (exec_vfs_fail_read != 0) {
+    exec_vfs_fail_read = 0;
+    return MINIRV_EIO;
   }
 
   if (file->kind == EXEC_TEST_FILE_TRUNCATED &&

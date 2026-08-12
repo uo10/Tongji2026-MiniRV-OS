@@ -274,6 +274,7 @@ Assert-RequiredSymbols $coreDefined @(
   'process_sleep',
   'process_wakeup',
   'process_fork',
+  'process_create_first_user',
   'process_exec_syscall',
   'process_syscalls_register',
   'process_exit',
@@ -318,13 +319,6 @@ Assert-RequiredSymbols $ioDefined @(
   'process_io_close_file',
   'file_syscalls_register'
 ) 'B I/O objects'
-
-foreach ($deferred in @(
-    'process_create_first_user')) {
-  if ($coreDefined.Contains($deferred)) {
-    throw "Deferred A interface unexpectedly has a production definition: $deferred"
-  }
-}
 
 Assert-NoPrivateCrossIncludes $coreRoot $ioRoot 'A core'
 Assert-NoPrivateCrossIncludes $ioRoot $coreRoot 'B I/O'

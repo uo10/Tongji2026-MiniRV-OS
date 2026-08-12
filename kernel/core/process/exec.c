@@ -583,6 +583,93 @@ static i32 collect_arguments(
   return MINIRV_OK;
 }
 
+static i32 copy_kernel_string(
+    const char *source,
+    char *destination,
+    usize maximum_length,
+    usize *length_result)
+{
+  usize length;
+
+  if (source == (const char *)0 ||
+      destination == (char *)0 ||
+      maximum_length == 0 ||
+      length_result == (usize *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  for (length = 0;
+       length < maximum_length;
+       ++length) {
+    destination[length] = source[length];
+    if (source[length] == '\0') {
+      *length_result = length + 1U;
+      return MINIRV_OK;
+    }
+  }
+
+  return MINIRV_EINVAL;
+}
+
+static i32 collect_kernel_arguments(
+    const char *const source[],
+    char *scratch,
+    struct exec_arguments *arguments)
+{
+  usize used = 0;
+  u32 index;
+
+  if (scratch == (char *)0 ||
+      arguments == (struct exec_arguments *)0) {
+    return MINIRV_EINVAL;
+  }
+  arguments->count = 0;
+  if (source == (const char *const *)0) {
+    return MINIRV_OK;
+  }
+
+  for (index = 0;
+       index < MINIRV_USER_MAX_ARGUMENTS;
+       ++index) {
+    usize length;
+    usize maximum_length;
+    i32 result;
+
+    if (source[index] == (const char *)0) {
+      arguments->count = index;
+      return MINIRV_OK;
+    }
+    if (used >= MINIRV_PAGE_SIZE) {
+      return MINIRV_EINVAL;
+    }
+
+    maximum_length = MINIRV_USER_MAX_COMMAND_LENGTH;
+    if (maximum_length > MINIRV_PAGE_SIZE - used) {
+      maximum_length = MINIRV_PAGE_SIZE - used;
+    }
+    result = copy_kernel_string(
+        source[index],
+        scratch + used,
+        maximum_length,
+        &length);
+    if (result != MINIRV_OK) {
+      return result;
+    }
+
+    arguments->offsets[index] = used;
+    arguments->lengths[index] = length;
+    used += length;
+  }
+
+  if (source[MINIRV_USER_MAX_ARGUMENTS] !=
+      (const char *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  arguments->count = MINIRV_USER_MAX_ARGUMENTS;
+  return MINIRV_OK;
+}
+
 static i32 build_user_stack(
     struct address_space *space,
     const char *scratch,
@@ -643,6 +730,112 @@ static i32 build_user_stack(
   *stack_pointer_result = argv_address;
   *argv_result = argv_address;
   return MINIRV_OK;
+}
+
+void process_user_image_destroy(
+    struct process_user_image *image)
+{
+  if (image == (struct process_user_image *)0) {
+    return;
+  }
+
+  if (image->space != (struct address_space *)0) {
+    address_space_destroy(image->space);
+  }
+  image->space = (struct address_space *)0;
+  image->entry_address = 0;
+  image->stack_pointer = 0;
+  image->argument_vector = 0;
+  image->argument_count = 0;
+}
+
+i32 process_user_image_load_kernel(
+    const char *path,
+    const char *const arguments[],
+    struct process_user_image *image)
+{
+  struct address_space *space =
+      (struct address_space *)0;
+  struct vfs_file *file = (struct vfs_file *)0;
+  struct exec_arguments collected;
+  char *scratch;
+  usize path_length;
+  vaddr_t entry_address;
+  vaddr_t stack_pointer;
+  vaddr_t argument_vector;
+  i32 result;
+
+  if (path == (const char *)0 ||
+      image == (struct process_user_image *)0) {
+    return MINIRV_EINVAL;
+  }
+  image->space = (struct address_space *)0;
+  image->entry_address = 0;
+  image->stack_pointer = 0;
+  image->argument_vector = 0;
+  image->argument_count = 0;
+
+  scratch = (char *)page_alloc();
+  if (scratch == (char *)0) {
+    return MINIRV_ENOMEM;
+  }
+
+  result = copy_kernel_string(
+      path,
+      scratch,
+      MINIRV_MAX_PATH_LENGTH,
+      &path_length);
+  if (result != MINIRV_OK ||
+      path_length <= 1U ||
+      scratch[0] != '/') {
+    result = MINIRV_EINVAL;
+    goto cleanup;
+  }
+
+  result = vfs_open_kernel(scratch, &file);
+  if (result != MINIRV_OK) {
+    goto cleanup;
+  }
+
+  result = collect_kernel_arguments(
+      arguments, scratch, &collected);
+  if (result != MINIRV_OK) {
+    goto cleanup;
+  }
+
+  result = load_elf(file, &space, &entry_address);
+  if (result != MINIRV_OK) {
+    goto cleanup;
+  }
+
+  result = build_user_stack(
+      space,
+      scratch,
+      &collected,
+      &stack_pointer,
+      &argument_vector);
+  if (result != MINIRV_OK) {
+    goto cleanup;
+  }
+
+  vfs_close_kernel(file);
+  page_free(scratch);
+  image->space = space;
+  image->entry_address = entry_address;
+  image->stack_pointer = stack_pointer;
+  image->argument_vector = argument_vector;
+  image->argument_count = collected.count;
+  return MINIRV_OK;
+
+cleanup:
+  if (file != (struct vfs_file *)0) {
+    vfs_close_kernel(file);
+  }
+  if (space != (struct address_space *)0) {
+    address_space_destroy(space);
+  }
+  page_free(scratch);
+  return result;
 }
 
 i64 process_exec_syscall(void)

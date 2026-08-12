@@ -453,6 +453,79 @@ i32 process_adopt_io(
   return MINIRV_OK;
 }
 
+i32 process_adopt_current_io(
+    struct process_io *io,
+    process_io_destructor_t destructor)
+{
+  struct process *process;
+
+  require_initialized();
+  if (io == (struct process_io *)0 ||
+      destructor == (process_io_destructor_t)0) {
+    return MINIRV_EINVAL;
+  }
+
+  process = process_current();
+  if (process == (struct process *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != current_hart_id() ||
+      process->scheduler_context_ready != 1 ||
+      process->user_trap_ready != 0 ||
+      process->user_trap_frame_page != (void *)0 ||
+      process->io != (struct process_io *)0 ||
+      process->io_destructor !=
+          (process_io_destructor_t)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EBUSY;
+  }
+
+  process->io = io;
+  process->io_destructor = destructor;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  return MINIRV_OK;
+}
+
+i32 process_detach_current_io(
+    struct process_io *expected_io)
+{
+  struct process *process;
+
+  require_initialized();
+  if (expected_io == (struct process_io *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  process = process_current();
+  if (process == (struct process *)0) {
+    return MINIRV_EINVAL;
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != current_hart_id() ||
+      process->scheduler_context_ready != 1 ||
+      process->user_trap_ready != 0 ||
+      process->user_trap_frame_page != (void *)0 ||
+      process->io != expected_io ||
+      process->io_destructor ==
+          (process_io_destructor_t)0) {
+    spinlock_release(&process->lock);
+    return MINIRV_EBUSY;
+  }
+
+  process->io = (struct process_io *)0;
+  process->io_destructor =
+      (process_io_destructor_t)0;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  return MINIRV_OK;
+}
+
 void process_abort(struct process *process)
 {
   release_process(process, PROCESS_EMBRYO);

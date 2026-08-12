@@ -1,8 +1,8 @@
 # kernel/core/process
 
 - 模块负责人：A
-- 当前状态：PCB、进程生命周期、`fork`、ELF `exec` 及进程类系统调用注册已实现
-- 当前分支：`feat/a-exec`
+- 当前状态：PCB、进程生命周期、`fork`、ELF `exec`、首次用户进程及进程类系统调用注册已实现
+- 当前分支：`feat/a-first-user`
 
 ## 模块职责
 
@@ -16,11 +16,12 @@
 - 以事务方式深复制用户地址空间、Trap frame 和不透明进程 I/O 上下文。
 - 校验并加载 ELF64/RISC-V 可执行文件，建立带 guard page 的用户栈并事务式替换当前进程映像。
 - 注册 `fork`、`exit`、`wait` 和 `exec` 四个进程类系统调用处理函数。
+- 按公共初始化顺序创建 PID 1，在可睡眠进程上下文完成文件系统后期初始化并加载 `/init`。
 - 为调度器提供 A 私有的绑定、锁交接和回收接口。
 
 ## 模块不负责什么
 
-- 不实现第一个用户进程或孤儿进程托管。
+- 不实现孤儿进程托管或系统回收者策略。
 - 不解析路径、inode 或文件内容；ELF 字节只通过 B 的公共 VFS 内核读取接口取得。
 - 不定义或访问 `struct process_io` 的内部字段。
 - 不实现文件描述符、inode、file 或文件类系统调用。
@@ -31,6 +32,7 @@
 - `fork.c`：用户地址空间、Trap frame 与进程 I/O 上下文的事务式复制。
 - `exec.c`：ELF64 校验、`PT_LOAD` 映射、BSS 清零、参数栈和地址空间事务提交。
 - `process_syscalls.c`：使用正式用户 ABI 编号注册四个进程类系统调用。
+- `first_user.c`：创建 PID 1，引导 B 的后期存储初始化和 I/O 上下文，并事务式装入 `/init`。
 - `exec_internal.h`：A 内部的 exec 处理函数与进程类系统调用注册入口。
 - `process_internal.h`：A 内部 PCB 与调度器的原子锁交接接口。
 - `tests/process_smoke.c`：4 hart 生命周期、迁移、容量和资源测试。
@@ -43,6 +45,9 @@
 - `tests/exec_program.S` 与 `tests/exec_smoke.c`：真实 U-mode exec、参数栈、映像替换、回滚和回收测试。
 - `tests/exec_vfs_double.c`：只用于 A 测试的公共 VFS 接口替身，不进入生产镜像。
 - `tests/run_exec_tests.ps1`：生产 VFS 链接、QEMU 正反向、OOM 回滚和 fail-stop 测试。
+- `tests/first_user_program.S` 与 `tests/first_user_smoke.c`：真实 PID 1 `/init`、U-mode 参数、初始化回滚和多 hart 约束测试。
+- `tests/first_user_storage_double.c`：只用于 A 回滚测试的 B 后期存储初始化接口替身，不进入生产镜像。
+- `tests/run_first_user_tests.ps1`：生产 B 链接、QEMU 正反向、故障回滚和 fail-stop 测试。
 
 ## 已实现的公共接口
 
@@ -56,16 +61,11 @@
 - `process_fork`
 - `process_exit`
 - `process_wait`
+- `process_create_first_user`
 
 公共声明保持在 `kernel/include/api/core/process.h`，本分支没有修改公共接口。
 
 `process_exec_syscall` 与 `process_syscalls_register` 是 A 私有集成入口，不新增 A/B 公共契约。
-
-## 延后实现的公共接口
-
-- `process_create_first_user`
-
-测试会确认该延后符号没有固定返回值或其他占位实现。
 
 ## 资源所有权
 
@@ -85,6 +85,8 @@
 - 新 ELF 的可加载段和用户栈页由新地址空间拥有；trampoline 与现有 Trap frame 仅建立非拥有映射。
 - `trap_exec_process` 成功提交后，PCB 取得新地址空间，调用方取得旧地址空间并在 PCB 锁外销毁。
 - `exec` 不创建、复制或销毁 `process_io`，成功和失败都保留当前进程原有 I/O 上下文。
+- 首进程先取得新 `process_io` 和完整用户映像，全部就绪后才把二者提交给 PID 1；提交前失败必须销毁 I/O、关闭 VFS 文件并回收全部新页。
+- 首进程提交成功后 PCB 拥有新的地址空间、Trap frame 和 `process_io`，旧的空地址空间在 PCB 锁外销毁。
 - 孤儿进程托管接入前，仍有子进程的进程不得退出。
 
 ## 锁和并发约定
@@ -97,6 +99,7 @@
 - `process_exit` 和 `process_wait` 的公开入口要求调用方不持有自旋锁且中断禁用深度为零。
 - `process_fork` 也要求无自旋锁、无中断禁用嵌套；调用 B 的克隆和销毁接口时不持有 PCB 锁。
 - `process_exec_syscall` 同样要求无自旋锁、无中断禁用嵌套；VFS I/O、页分配和地址空间销毁期间不持有 PCB 锁。
+- `process_create_first_user` 只能由 hart 0 在无当前进程、无自旋锁和无中断禁用嵌套时调用一次；可能睡眠的后期文件系统初始化在 PID 1 的调度上下文内执行。
 - 当前进程绑定和解绑使用短暂的中断嵌套临界区。
 - 任何地址空间释放、页释放或未来 I/O 销毁都不得持有 PCB 锁。
 - `process_wakeup` 可以在中断路径调用，不睡眠，也不执行 I/O。
@@ -107,6 +110,7 @@
 - `process_exit` 不返回。
 - `process_fork` 在父进程返回正数子 PID，在子进程返回 0；资源不足返回 `MINIRV_ENOMEM`，调用上下文不完整返回 `MINIRV_EINVAL`。
 - `exec` 成功后不返回旧映像，新程序入口取得 `a0=argc`、`a1=argv`；失败返回负错误码并从旧映像继续执行。
+- `process_create_first_user` 成功发布 PID 1 后返回；重复调用、错误 hart、进程上下文调用或持锁调用进入 fail-stop，PID 1 的后续初始化失败同样 fail-stop。
 - 非法 ELF、段重叠、零页映射、非法入口、相对路径和参数超限返回 `MINIRV_EINVAL`；用户指针错误返回 `MINIRV_EFAULT`，短读或 VFS I/O 错误返回 `MINIRV_EIO`。
 - `process_wait(0)` 回收任一 ZOMBIE 子进程并返回其正数 PID。
 - 非零状态地址必须是当前地址空间内可写的用户地址；复制失败返回 `MINIRV_EFAULT`。
@@ -144,10 +148,12 @@ EMBRYO  -> REAPING -> UNUSED
 - ELF 短读、VFS 读错、无效参数和内存耗尽必须关闭文件并完整保留旧地址空间、旧数据及 `process_io`。
 - 未持锁休眠、空通道、持锁 wait/exit/fork、无当前进程 fork、所有权不匹配和带活动子进程退出必须 fail-stop。
 - 无当前进程或持有自旋锁调用 exec 必须 fail-stop。
+- PID 1 必须且只能创建一次，以 `argc=1`、`argv={"init", NULL}` 进入 `/init`，且保留 ELF 页权限、guard page 和 16 字节栈对齐。
+- 后期文件系统初始化、I/O 上下文创建、VFS 读取和内存分配失败必须保持空 PID 1 地址空间并回收所有临时资源。
+- 重复创建、非 hart 0、已有当前进程或持有自旋锁调用首次用户进程入口必须 fail-stop。
 - 集成生产 ELF 必须链接真实 B 对象，不包含未解析符号，也不得从 A 源码包含 B 私有头文件。
 
 ## 后续工作
 
-- `process_create_first_user` 可用后建立系统回收者，并为退出进程实现子进程重新托管。
-- 下一步在 `feat/a-first-user` 中实现 `process_create_first_user`，复用 ELF 装载约定创建 `/init` 并完成启动编排。
-- 首进程建立后接入系统回收者和孤儿进程重新托管，再进行 `/init -> /sh` 端到端验收。
+- 在后续 A 分支建立系统回收者并实现孤儿进程重新托管。
+- 待外部中断与 B 的设备中断分发公共契约就绪后，进行 `/init -> /sh` 端到端交互验收。

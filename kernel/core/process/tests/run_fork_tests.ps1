@@ -72,6 +72,7 @@ function Assert-ForkSymbols {
   $productionNames = Get-DefinedNames $ProductionElf
   $requiredProduction = @(
     'process_fork',
+    'process_create_first_user',
     'process_io_clone',
     'process_io_destroy'
   )
@@ -81,10 +82,6 @@ function Assert-ForkSymbols {
       throw "Missing production fork dependency: $symbol"
     }
   }
-  if ($productionNames -contains 'process_create_first_user') {
-    throw 'Deferred first-user interface unexpectedly has an implementation.'
-  }
-
   foreach ($elf in @(
       $SmokeElf,
       $NegativeElf,
