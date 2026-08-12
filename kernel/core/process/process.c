@@ -718,6 +718,81 @@ process_id_t process_current_id(void)
   return process->id;
 }
 
+int process_current_killed(void)
+{
+  struct process *process;
+  int killed;
+
+  require_initialized();
+  process = process_current();
+  if (process == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process->lock);
+  if (process->state != PROCESS_RUNNING ||
+      process->running_hart != current_hart_id()) {
+    process_fail_stop();
+  }
+  killed = process->killed != 0;
+  spinlock_release(&process->lock);
+  return killed;
+}
+
+i32 process_kill(process_id_t target_id)
+{
+  u32 index;
+
+  require_initialized();
+  if (spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    process_fail_stop();
+  }
+  if (process_current() == (struct process *)0) {
+    process_fail_stop();
+  }
+  if (target_id <= 0) {
+    return MINIRV_EINVAL;
+  }
+  if (target_id == 1) {
+    return MINIRV_EBUSY;
+  }
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY;
+       ++index) {
+    struct process *target = &process_table[index];
+
+    spinlock_acquire(&target->lock);
+    if (target->id != target_id ||
+        target->state == PROCESS_UNUSED ||
+        target->state == PROCESS_REAPING) {
+      spinlock_release(&target->lock);
+      continue;
+    }
+
+    if ((target->state != PROCESS_RUNNABLE &&
+         target->state != PROCESS_RUNNING &&
+         target->state != PROCESS_SLEEPING) ||
+        target->user_trap_ready != 1 ||
+        target->user_trap_frame_page == (void *)0) {
+      spinlock_release(&target->lock);
+      return MINIRV_ENOENT;
+    }
+
+    target->killed = 1;
+    if (target->state == PROCESS_SLEEPING) {
+      target->sleep_channel = (void *)0;
+      target->state = PROCESS_RUNNABLE;
+    }
+    riscv_memory_fence();
+    spinlock_release(&target->lock);
+    return MINIRV_OK;
+  }
+
+  return MINIRV_ENOENT;
+}
+
 PROCESS_PUBLIC
 void process_wakeup(void *channel)
 {
@@ -746,14 +821,34 @@ void process_wakeup(void *channel)
 PROCESS_PUBLIC
 void process_sleep(void *channel, struct spinlock *lock)
 {
+  struct process *process;
+
   require_initialized();
   if (channel == (void *)0 ||
       lock == (struct spinlock *)0 ||
-      process_current() == (struct process *)0) {
+      spinlock_holding(lock) == 0 ||
+      spinlock_held_count() != 1 ||
+      interrupt_disable_depth() != 1) {
     process_fail_stop();
   }
 
+  process = process_current();
+  if (process == (struct process *)0) {
+    process_fail_stop();
+  }
+  if (process_current_killed() != 0) {
+    spinlock_release(lock);
+    process_exit(MINIRV_PROCESS_KILLED_STATUS);
+  }
+
   scheduler_sleep_current(channel, lock);
+  if (process_current() != process) {
+    process_fail_stop();
+  }
+  if (process_current_killed() != 0) {
+    spinlock_release(lock);
+    process_exit(MINIRV_PROCESS_KILLED_STATUS);
+  }
 }
 
 static void process_wake_reaper_locked(void)
@@ -1232,6 +1327,12 @@ struct process *process_scheduler_depart_current(
     process_fail_stop();
   }
 
+  if (next_state == PROCESS_SLEEPING &&
+      process->killed != 0) {
+    next_state = PROCESS_RUNNABLE;
+    sleep_channel = (void *)0;
+  }
+
   process->sleep_channel = sleep_channel;
   process->running_hart = MINIRV_PROCESS_NO_HART;
   process->state = next_state;
@@ -1281,6 +1382,12 @@ process_scheduler_depart_current_releasing_lock(
       process->running_hart != hart_id ||
       process->scheduler_context_ready == 0) {
     process_fail_stop();
+  }
+
+  if (next_state == PROCESS_SLEEPING &&
+      process->killed != 0) {
+    next_state = PROCESS_RUNNABLE;
+    sleep_channel = (void *)0;
   }
 
   process->sleep_channel = sleep_channel;

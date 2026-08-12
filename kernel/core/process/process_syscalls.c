@@ -1,4 +1,5 @@
 #include "exec_internal.h"
+#include "process_internal.h"
 #include "../../include/api/core/process.h"
 #include "../../include/api/core/syscall.h"
 #include "../../include/base/error.h"
@@ -41,6 +42,17 @@ static i64 exec_handler(void)
   return process_exec_syscall();
 }
 
+static i64 kill_handler(void)
+{
+  i32 target_id;
+  i32 result = syscall_get_i32(0, &target_id);
+
+  if (result != MINIRV_OK) {
+    return result;
+  }
+  return process_kill(target_id);
+}
+
 i32 process_syscalls_register(void)
 {
   i32 result;
@@ -69,6 +81,12 @@ i32 process_syscalls_register(void)
 
   result = syscall_register(
       MINIRV_SYS_EXEC, exec_handler);
+  if (result != MINIRV_OK) {
+    return result;
+  }
+
+  result = syscall_register(
+      MINIRV_SYS_KILL, kill_handler);
   if (result != MINIRV_OK) {
     return result;
   }

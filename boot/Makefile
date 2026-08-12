@@ -86,6 +86,13 @@ PROCESS_REAPER_INVALID_ELF := \
 	$(BUILD_DIR)/process-reaper-invalid.elf
 PROCESS_REAPER_LOCKED_ELF := \
 	$(BUILD_DIR)/process-reaper-locked.elf
+PROCESS_KILL_SMOKE_ELF := $(BUILD_DIR)/process-kill-smoke.elf
+PROCESS_KILL_NEGATIVE_ELF := \
+	$(BUILD_DIR)/process-kill-negative.elf
+PROCESS_KILL_NO_CURRENT_ELF := \
+	$(BUILD_DIR)/process-kill-no-current.elf
+PROCESS_KILL_LOCKED_ELF := \
+	$(BUILD_DIR)/process-kill-locked.elf
 SCHEDULER_SMOKE_ELF := $(BUILD_DIR)/scheduler-smoke.elf
 SCHEDULER_NEGATIVE_ELF := $(BUILD_DIR)/scheduler-negative.elf
 SCHEDULER_UNINITIALIZED_ELF := \
@@ -225,6 +232,23 @@ FIRST_USER_COMMON_OBJECTS := \
 	$(BUILD_DIR)/first_user_storage_double.o \
 	$(BUILD_DIR)/first_user_program.o
 
+PROCESS_KILL_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+	$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/interrupt.o \
+	$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+	$(BUILD_DIR)/user_trap.o \
+	$(BUILD_DIR)/user_trap_vector.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
+	$(BUILD_DIR)/fork.o $(BUILD_DIR)/exec.o \
+	$(BUILD_DIR)/process_syscalls.o \
+	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/scheduler_context.o \
+	$(BUILD_DIR)/fork_process_io_double.o \
+	$(BUILD_DIR)/exec_vfs_double.o \
+	$(BUILD_DIR)/exec_program.o \
+	$(BUILD_DIR)/process_kill_program.o
+
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
 COMMON_FLAGS := $(ARCH_FLAGS) -ffreestanding -fno-common -fno-pie \
@@ -239,7 +263,7 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 .PHONY: all test test-boot test-memory test-vm test-vm-clone test-sync \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
-	test-process-lifecycle test-process-reaper \
+	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user io-production
 
@@ -248,7 +272,7 @@ all: $(PRODUCTION_ELF)
 test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
-	test-process-lifecycle test-process-reaper \
+	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user
 
@@ -506,6 +530,21 @@ test-process-reaper: $(PRODUCTION_ELF) \
 		-DuplicateElf "$(PROCESS_REAPER_DUPLICATE_ELF)" \
 		-InvalidElf "$(PROCESS_REAPER_INVALID_ELF)" \
 		-LockedElf "$(PROCESS_REAPER_LOCKED_ELF)"
+
+test-process-kill: $(PRODUCTION_ELF) \
+		$(PROCESS_KILL_SMOKE_ELF) \
+		$(PROCESS_KILL_NEGATIVE_ELF) \
+		$(PROCESS_KILL_NO_CURRENT_ELF) \
+		$(PROCESS_KILL_LOCKED_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/process/tests/run_process_kill_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(PROCESS_KILL_SMOKE_ELF)" \
+		-NegativeElf "$(PROCESS_KILL_NEGATIVE_ELF)" \
+		-NoCurrentElf "$(PROCESS_KILL_NO_CURRENT_ELF)" \
+		-LockedElf "$(PROCESS_KILL_LOCKED_ELF)"
 
 test-scheduler: $(PRODUCTION_ELF) $(SCHEDULER_SMOKE_ELF) \
 		$(SCHEDULER_NEGATIVE_ELF) \
@@ -865,11 +904,59 @@ $(BUILD_DIR)/first_user.o: \
 $(BUILD_DIR)/process_syscalls.o: \
 		../kernel/core/process/process_syscalls.c \
 		../kernel/core/process/exec_internal.h \
+		../kernel/core/process/process_internal.h \
 		../kernel/include/api/core/process.h \
 		../kernel/include/api/core/syscall.h \
 		../kernel/include/base/error.h \
 		../user/include/syscall_ids.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/process_kill_program.o: \
+		../kernel/core/process/tests/process_kill_program.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+PROCESS_KILL_TEST_SOURCE := \
+	../kernel/core/process/tests/process_kill_smoke.c
+PROCESS_KILL_TEST_HEADERS := \
+	../kernel/core/process/exec_internal.h \
+	../kernel/core/process/process_internal.h \
+	../kernel/core/interrupt/interrupt_internal.h \
+	../kernel/core/scheduler/scheduler_internal.h \
+	../kernel/core/sync/sync_internal.h \
+	../kernel/core/trap/trap_frame.h \
+	../kernel/core/trap/user_trap_internal.h \
+	../kernel/core/vm/vm_internal.h \
+	../kernel/include/api/core/memory.h \
+	../kernel/include/api/core/process.h \
+	../kernel/include/api/core/scheduler.h \
+	../kernel/include/api/core/syscall.h \
+	../kernel/include/api/core/trap.h \
+	../kernel/include/base/constants.h \
+	../kernel/include/base/error.h
+
+$(BUILD_DIR)/process_kill_smoke.o: \
+		$(PROCESS_KILL_TEST_SOURCE) \
+		$(PROCESS_KILL_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_KILL_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_kill_negative.o: \
+		$(PROCESS_KILL_TEST_SOURCE) \
+		$(PROCESS_KILL_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_KILL_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_KILL_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/process_kill_no_current.o: \
+		$(PROCESS_KILL_TEST_SOURCE) \
+		$(PROCESS_KILL_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_KILL_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_KILL_TEST_NO_CURRENT -c $< -o $@
+
+$(BUILD_DIR)/process_kill_locked.o: \
+		$(PROCESS_KILL_TEST_SOURCE) \
+		$(PROCESS_KILL_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_KILL_TEST_HARTS=4 \
+		-DMINIRV_PROCESS_KILL_TEST_LOCKED -c $< -o $@
 
 $(BUILD_DIR)/fork_program.o: \
 		../kernel/core/process/tests/fork_program.S | $(BUILD_DIR)
@@ -2477,6 +2564,30 @@ $(PREEMPTION_TIMER_DISABLED_ELF): \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(PREEMPTION_COMMON_OBJECTS) \
 		$(BUILD_DIR)/preemption_timer_disabled.o -o $@
+
+$(PROCESS_KILL_SMOKE_ELF): $(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_smoke.o -o $@
+
+$(PROCESS_KILL_NEGATIVE_ELF): $(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_negative.o -o $@
+
+$(PROCESS_KILL_NO_CURRENT_ELF): $(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_no_current.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_no_current.o -o $@
+
+$(PROCESS_KILL_LOCKED_ELF): $(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_locked.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_KILL_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_kill_locked.o -o $@
 
 $(FORK_SMOKE_ELF): $(FORK_COMMON_OBJECTS) \
 		$(BUILD_DIR)/fork_smoke.o linker.ld

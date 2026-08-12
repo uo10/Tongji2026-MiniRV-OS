@@ -7,6 +7,7 @@
 
 #define MINIRV_PROCESS_TABLE_CAPACITY 64U
 #define MINIRV_PROCESS_NO_HART ((u32)~0U)
+#define MINIRV_PROCESS_KILLED_STATUS (-1)
 
 enum process_state {
   PROCESS_UNUSED = 0,
@@ -66,6 +67,8 @@ void process_abort(struct process *process);
 void process_reap(struct process *process);
 void process_register_system_reaper(
     struct process *process);
+i32 process_kill(process_id_t target_id);
+int process_current_killed(void);
 
 void process_make_runnable(struct process *process);
 void process_attach_current(struct process *process);

@@ -1,8 +1,8 @@
 # boot
 
 - 模块负责人：A
-- 当前状态：启动、M/S 特权级切换、A/B 初始化编排、常驻 PID 1 系统收养者与真实生产镜像链接已实现
-- 当前扩展分支：`feat/a-process-reaper`
+- 当前状态：启动、M/S 特权级切换、A/B 初始化编排、常驻 PID 1 系统收养者、进程终止系统调用与真实生产镜像链接已实现
+- 当前扩展分支：`feat/a-process-kill`
 
 ## 模块职责
 
@@ -50,7 +50,7 @@
 5. `mret` 进入 S Mode，关闭 S Mode 中断并安装早期 Trap 停机入口。
 6. 所有 hart 调用 `kernel_main` 并初始化各自的中断嵌套状态。
 7. hart 0 先调用 `uart_init_early`，再初始化物理页分配器、Sv39 内核页表、PLIC、进程表、调度器、内核 Trap 和系统调用表。
-8. hart 0 注册 `fork/exit/wait/exec`，初始化用户 Trap，再依次调用控制台、块设备、缓冲区、文件系统早期初始化和文件类系统调用注册。
+8. hart 0 注册 `fork/exit/wait/exec/kill`，初始化用户 Trap，再依次调用控制台、块设备、缓冲区、文件系统早期初始化和文件类系统调用注册。
 9. hart 0 调用 `process_create_first_user` 发布 PID 1；PID 1 首次被调度后在可睡眠上下文调用 `filesystem_init_late`，取得 B 的 I/O 上下文并加载 `/init`。
 10. 其他 hart 等待全局状态就绪，随后各自写入 `satp`、刷新 TLB 并初始化 PLIC context。
 11. 每个 hart 安装内核 Trap 向量，再启用 Supervisor 时钟和全局 S 中断。
@@ -76,6 +76,7 @@ make -C boot test-syscall
 make -C boot test-process
 make -C boot test-process-lifecycle
 make -C boot test-process-reaper
+make -C boot test-process-kill
 make -C boot test-scheduler
 make -C boot test-preemption
 make -C boot test-fork
@@ -91,7 +92,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；系统收养者测试验证普通父进程退出时把存活及 ZOMBIE 子进程重挂接到 PID 1、无丢失唤醒地回收退出状态，并覆盖资源恢复和非法注册/退出 fail-stop；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证；fork 测试验证父子返回语义、Trap 上下文清理、地址空间隔离、I/O 引用生命周期及多阶段失败回滚；exec 测试验证 ELF 校验、段权限、BSS、参数栈、原子映像替换、I/O 保留和多类失败回滚；首次用户进程测试验证常驻 PID 1、`/init` 参数、A/B 初始化顺序、多阶段资源回滚和非法调用 fail-stop。每组测试均包含故障注入或反向检查。
+`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；系统收养者测试验证普通父进程退出时把存活及 ZOMBIE 子进程重挂接到 PID 1、无丢失唤醒地回收退出状态，并覆盖资源恢复和非法注册/退出 fail-stop；进程终止测试验证运行态、睡眠态、僵尸态、自杀、PID 1 保护、资源恢复及非法上下文 fail-stop；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证；fork 测试验证父子返回语义、Trap 上下文清理、地址空间隔离、I/O 引用生命周期及多阶段失败回滚；exec 测试验证 ELF 校验、段权限、BSS、参数栈、原子映像替换、I/O 保留和多类失败回滚；首次用户进程测试验证常驻 PID 1、`/init` 参数、A/B 初始化顺序、多阶段资源回滚和非法调用 fail-stop。每组测试均包含故障注入或反向检查。
 
 ## 验收标准
 

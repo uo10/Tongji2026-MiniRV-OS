@@ -831,6 +831,10 @@ void trap_return_to_user(void)
     trap_fail_stop();
   }
 
+  if (process_current_killed() != 0) {
+    process_exit(MINIRV_PROCESS_KILLED_STATUS);
+  }
+
   (void)riscv_interrupt_disable();
   if (riscv_read_satp() != vm_kernel_satp()) {
     trap_fail_stop();

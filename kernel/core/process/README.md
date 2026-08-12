@@ -1,8 +1,8 @@
 # kernel/core/process
 
 - 模块负责人：A
-- 当前状态：PCB、进程生命周期、系统收养者、`fork`、ELF `exec`、首次用户进程及进程类系统调用注册已实现
-- 当前分支：`feat/a-process-reaper`
+- 当前状态：PCB、进程生命周期、系统收养者、`fork`、ELF `exec`、`kill`、首次用户进程及进程类系统调用注册已实现
+- 当前分支：`feat/a-process-kill`
 
 ## 模块职责
 
@@ -13,10 +13,11 @@
 - 提供 RUNNABLE、RUNNING、SLEEPING 和 ZOMBIE 基础状态转换。
 - 按睡眠通道实现真实阻塞与无阻塞唤醒。
 - 完成进程退出、父进程等待、退出状态复制和僵尸进程回收。
+- 为用户进程维护终止标记，唤醒被杀死的睡眠进程，并在系统调用或 Trap 返回边界统一以 `-1` 退出。
 - 将 PID 1 注册为系统收养者，在普通父进程退出时原子重挂接其存活或僵尸子进程。
 - 以事务方式深复制用户地址空间、Trap frame 和不透明进程 I/O 上下文。
 - 校验并加载 ELF64/RISC-V 可执行文件，建立带 guard page 的用户栈并事务式替换当前进程映像。
-- 注册 `fork`、`exit`、`wait` 和 `exec` 四个进程类系统调用处理函数。
+- 注册 `fork`、`exit`、`wait`、`exec` 和 `kill` 五个进程类系统调用处理函数。
 - 按公共初始化顺序创建 PID 1，在可睡眠进程上下文完成文件系统后期初始化并加载 `/init`。
 - 为调度器提供 A 私有的绑定、锁交接和回收接口。
 
@@ -31,7 +32,7 @@
 - `process.c`：进程表、PID、PCB 资源、状态机、休眠、退出和等待。
 - `fork.c`：用户地址空间、Trap frame 与进程 I/O 上下文的事务式复制。
 - `exec.c`：ELF64 校验、`PT_LOAD` 映射、BSS 清零、参数栈和地址空间事务提交。
-- `process_syscalls.c`：使用正式用户 ABI 编号注册四个进程类系统调用。
+- `process_syscalls.c`：使用正式用户 ABI 编号注册五个进程类系统调用。
 - `first_user.c`：创建 PID 1，引导 B 的后期存储初始化和 I/O 上下文，并事务式装入 `/init`。
 - `exec_internal.h`：A 内部的 exec 处理函数与进程类系统调用注册入口。
 - `process_internal.h`：A 内部 PCB 与调度器的原子锁交接接口。
@@ -41,6 +42,8 @@
 - `tests/run_process_lifecycle_tests.ps1`：生命周期符号、QEMU 正向、故障注入和 fail-stop 测试。
 - `tests/process_reaper_smoke.c`：4 hart 孤儿重挂接、已有僵尸唤醒、PID 1 等待回收和资源恢复测试。
 - `tests/run_process_reaper_tests.ps1`：系统收养者生产符号、正反向和注册/退出 fail-stop 测试。
+- `tests/process_kill_program.S` 与 `tests/process_kill_smoke.c`：真实 U-mode 运行态、睡眠态、僵尸态和自杀语义测试。
+- `tests/run_process_kill_tests.ps1`：生产符号、QEMU 正反向及无当前进程/持锁 fail-stop 测试。
 - `tests/fork_smoke.c` 与 `tests/fork_program.S`：真实 U-mode 父子返回、寄存器、隔离和回收测试。
 - `tests/fork_process_io_double.c`：只用于 A 测试的 B 公共接口替身，不进入生产镜像。
 - `tests/run_fork_tests.ps1`：生产链接、QEMU 正反向、回滚和 fail-stop 测试。
@@ -109,6 +112,8 @@
 - 当前进程绑定和解绑使用短暂的中断嵌套临界区。
 - 任何地址空间释放、页释放或未来 I/O 销毁都不得持有 PCB 锁。
 - `process_wakeup` 可以在中断路径调用，不睡眠，也不执行 I/O。
+- `process_kill` 只在无自旋锁、无中断禁用嵌套的当前进程上下文调用；它仅短暂持有目标 PCB 锁，不睡眠也不执行 I/O。
+- 杀死 SLEEPING 进程与其入睡交接由同一 PCB 锁串行化：无论终止标记先写入还是 SLEEPING 状态先发布，目标最终都保持 RUNNABLE，不会丢失唤醒。
 
 ## 返回与错误语义
 
@@ -122,6 +127,8 @@
 - `process_wait(0)` 回收任一 ZOMBIE 子进程并返回其正数 PID。
 - 非零状态地址必须是当前地址空间内可写的用户地址；复制失败返回 `MINIRV_EFAULT`。
 - 没有子进程时返回 `MINIRV_ENOENT`。
+- `kill` 的 PID 小于等于零时返回 `MINIRV_EINVAL`，PID 1 返回 `MINIRV_EBUSY`，不存在、已退出或非用户目标返回 `MINIRV_ENOENT`。
+- 成功 `kill` 返回 `MINIRV_OK`；目标在下一次用户 Trap 返回边界退出，睡眠目标先被唤醒，退出状态统一为 `-1`。
 
 ## 状态机
 
@@ -162,8 +169,9 @@ EMBRYO  -> REAPING -> UNUSED
 - 后期文件系统初始化、I/O 上下文创建、VFS 读取和内存分配失败必须保持空 PID 1 地址空间并回收所有临时资源。
 - 重复创建、非 hart 0、已有当前进程或持有自旋锁调用首次用户进程入口必须 fail-stop。
 - 集成生产 ELF 必须链接真实 B 对象，不包含未解析符号，也不得从 A 源码包含 B 私有头文件。
+- `kill` 必须覆盖运行、睡眠、已退出和自杀路径；被杀进程不得再次执行用户指令，全部回收后 PCB 与物理页恢复基线。
+- 无当前进程或持有自旋锁调用 A 私有终止入口必须 fail-stop，故障注入镜像必须由反向测试识别为失败。
 
 ## 后续工作
 
-- 实现 `kill` 及被杀进程在睡眠、系统调用和用户态返回路径中的一致终止语义。
 - 待外部中断与 B 的设备中断分发公共契约就绪后，进行 `/init -> /sh` 端到端交互验收。
