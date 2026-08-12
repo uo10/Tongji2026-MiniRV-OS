@@ -64,6 +64,8 @@ i32 process_detach_current_io(
 
 void process_abort(struct process *process);
 void process_reap(struct process *process);
+void process_register_system_reaper(
+    struct process *process);
 
 void process_make_runnable(struct process *process);
 void process_attach_current(struct process *process);

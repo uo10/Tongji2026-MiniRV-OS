@@ -20,6 +20,7 @@ static struct process
     process_table[MINIRV_PROCESS_TABLE_CAPACITY];
 static struct process *
     process_current_by_hart[MINIRV_BOOT_MAX_HARTS];
+static struct process *process_system_reaper;
 static u32 process_next_id;
 
 __attribute__((noreturn))
@@ -179,6 +180,9 @@ static void release_process(
 
   require_initialized();
   validate_process_pointer(process);
+  if (process == process_system_reaper) {
+    process_fail_stop();
+  }
   spinlock_acquire(&process_table_lock);
   spinlock_acquire(&process->lock);
   if (process->state != expected_state ||
@@ -280,6 +284,7 @@ void process_system_init(void)
         (struct process *)0;
   }
 
+  process_system_reaper = (struct process *)0;
   process_next_id = 1;
   riscv_memory_fence();
   process_initialized = 1;
@@ -536,6 +541,36 @@ void process_reap(struct process *process)
   release_process(process, PROCESS_ZOMBIE);
 }
 
+void process_register_system_reaper(
+    struct process *process)
+{
+  require_initialized();
+  validate_process_pointer(process);
+  if (current_hart_id() != 0 ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    process_fail_stop();
+  }
+  if (process_current() != (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&process_wait_lock);
+  spinlock_acquire(&process->lock);
+  if (process_system_reaper != (struct process *)0 ||
+      process->state != PROCESS_EMBRYO ||
+      process->id != 1 ||
+      process->parent_id != 0 ||
+      process->running_hart != MINIRV_PROCESS_NO_HART) {
+    process_fail_stop();
+  }
+
+  process_system_reaper = process;
+  riscv_memory_fence();
+  spinlock_release(&process->lock);
+  spinlock_release(&process_wait_lock);
+}
+
 void process_make_runnable(struct process *process)
 {
   require_initialized();
@@ -721,40 +756,108 @@ void process_sleep(void *channel, struct spinlock *lock)
   scheduler_sleep_current(channel, lock);
 }
 
-static int process_has_children_locked(
+static void process_wake_reaper_locked(void)
+{
+  struct process *reaper = process_system_reaper;
+
+  if (spinlock_holding(&process_wait_lock) == 0 ||
+      reaper == (struct process *)0) {
+    process_fail_stop();
+  }
+
+  spinlock_acquire(&reaper->lock);
+  if (reaper->id != 1 ||
+      reaper->parent_id != 0 ||
+      reaper->state == PROCESS_UNUSED ||
+      reaper->state == PROCESS_ALLOCATING ||
+      reaper->state == PROCESS_ZOMBIE ||
+      reaper->state == PROCESS_REAPING) {
+    process_fail_stop();
+  }
+
+  if (reaper->state == PROCESS_SLEEPING &&
+      reaper->sleep_channel == reaper) {
+    reaper->sleep_channel = (void *)0;
+    reaper->state = PROCESS_RUNNABLE;
+  }
+  spinlock_release(&reaper->lock);
+}
+
+static void process_reparent_children_locked(
     struct process *parent)
 {
+  struct process *reaper = process_system_reaper;
   process_id_t parent_id;
+  process_id_t reaper_id = 0;
+  int has_children = 0;
+  int adopted_zombie = 0;
   u32 index;
+
+  if (spinlock_holding(&process_wait_lock) == 0) {
+    process_fail_stop();
+  }
 
   validate_process_pointer(parent);
   spinlock_acquire(&parent->lock);
+  if (parent->state != PROCESS_RUNNING ||
+      parent->running_hart != current_hart_id() ||
+      parent->id <= 0) {
+    process_fail_stop();
+  }
   parent_id = parent->id;
   spinlock_release(&parent->lock);
+
+  if (reaper != (struct process *)0) {
+    validate_process_pointer(reaper);
+    if (reaper == parent) {
+      process_fail_stop();
+    }
+
+    spinlock_acquire(&reaper->lock);
+    if (reaper->id != 1 ||
+        reaper->parent_id != 0 ||
+        reaper->state == PROCESS_UNUSED ||
+        reaper->state == PROCESS_ALLOCATING ||
+        reaper->state == PROCESS_ZOMBIE ||
+        reaper->state == PROCESS_REAPING) {
+      process_fail_stop();
+    }
+    reaper_id = reaper->id;
+    spinlock_release(&reaper->lock);
+  }
 
   for (index = 0;
        index < MINIRV_PROCESS_TABLE_CAPACITY;
        ++index) {
     struct process *candidate = &process_table[index];
-    int is_child;
-
     if (candidate == parent) {
       continue;
     }
 
     spinlock_acquire(&candidate->lock);
-    is_child =
-        candidate->state != PROCESS_UNUSED &&
+    if (candidate->state != PROCESS_UNUSED &&
         candidate->state != PROCESS_REAPING &&
-        candidate->parent_id == parent_id;
-    spinlock_release(&candidate->lock);
-
-    if (is_child != 0) {
-      return 1;
+        candidate->parent_id == parent_id) {
+      has_children = 1;
+      if (reaper != (struct process *)0) {
+        if (candidate == reaper) {
+          process_fail_stop();
+        }
+        candidate->parent_id = reaper_id;
+        if (candidate->state == PROCESS_ZOMBIE) {
+          adopted_zombie = 1;
+        }
+      }
     }
+    spinlock_release(&candidate->lock);
   }
 
-  return 0;
+  if (has_children != 0 && reaper == (struct process *)0) {
+    process_fail_stop();
+  }
+  if (adopted_zombie != 0) {
+    process_wake_reaper_locked();
+  }
 }
 
 PROCESS_PUBLIC
@@ -776,9 +879,7 @@ void process_exit(i32 status)
   }
 
   spinlock_acquire(&process_wait_lock);
-  if (process_has_children_locked(process) != 0) {
-    process_fail_stop();
-  }
+  process_reparent_children_locked(process);
   spinlock_release(&process_wait_lock);
 
   spinlock_acquire(&process->lock);

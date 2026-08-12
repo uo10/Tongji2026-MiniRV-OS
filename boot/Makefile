@@ -76,6 +76,16 @@ PROCESS_LIFECYCLE_IO_CONTEXT_ELF := \
 	$(BUILD_DIR)/process-lifecycle-io-context.elf
 PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF := \
 	$(BUILD_DIR)/process-lifecycle-exit-with-child.elf
+PROCESS_REAPER_SMOKE_ELF := $(BUILD_DIR)/process-reaper-smoke.elf
+PROCESS_REAPER_NEGATIVE_ELF := \
+	$(BUILD_DIR)/process-reaper-negative.elf
+PROCESS_REAPER_EXIT_ELF := $(BUILD_DIR)/process-reaper-exit.elf
+PROCESS_REAPER_DUPLICATE_ELF := \
+	$(BUILD_DIR)/process-reaper-duplicate.elf
+PROCESS_REAPER_INVALID_ELF := \
+	$(BUILD_DIR)/process-reaper-invalid.elf
+PROCESS_REAPER_LOCKED_ELF := \
+	$(BUILD_DIR)/process-reaper-locked.elf
 SCHEDULER_SMOKE_ELF := $(BUILD_DIR)/scheduler-smoke.elf
 SCHEDULER_NEGATIVE_ELF := $(BUILD_DIR)/scheduler-negative.elf
 SCHEDULER_UNINITIALIZED_ELF := \
@@ -229,7 +239,8 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 .PHONY: all test test-boot test-memory test-vm test-vm-clone test-sync \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler test-user-trap \
+	test-process-lifecycle test-process-reaper \
+	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user io-production
 
 all: $(PRODUCTION_ELF)
@@ -237,7 +248,8 @@ all: $(PRODUCTION_ELF)
 test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
-	test-process-lifecycle test-scheduler test-user-trap \
+	test-process-lifecycle test-process-reaper \
+	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
@@ -475,6 +487,25 @@ test-process-lifecycle: $(PRODUCTION_ELF) \
 		-ExitWithLockElf "$(PROCESS_LIFECYCLE_EXIT_WITH_LOCK_ELF)" \
 		-IoContextElf "$(PROCESS_LIFECYCLE_IO_CONTEXT_ELF)" \
 		-ExitWithChildElf "$(PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF)"
+
+test-process-reaper: $(PRODUCTION_ELF) \
+		$(PROCESS_REAPER_SMOKE_ELF) \
+		$(PROCESS_REAPER_NEGATIVE_ELF) \
+		$(PROCESS_REAPER_EXIT_ELF) \
+		$(PROCESS_REAPER_DUPLICATE_ELF) \
+		$(PROCESS_REAPER_INVALID_ELF) \
+		$(PROCESS_REAPER_LOCKED_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/process/tests/run_process_reaper_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(PROCESS_REAPER_SMOKE_ELF)" \
+		-NegativeElf "$(PROCESS_REAPER_NEGATIVE_ELF)" \
+		-ExitElf "$(PROCESS_REAPER_EXIT_ELF)" \
+		-DuplicateElf "$(PROCESS_REAPER_DUPLICATE_ELF)" \
+		-InvalidElf "$(PROCESS_REAPER_INVALID_ELF)" \
+		-LockedElf "$(PROCESS_REAPER_LOCKED_ELF)"
 
 test-scheduler: $(PRODUCTION_ELF) $(SCHEDULER_SMOKE_ELF) \
 		$(SCHEDULER_NEGATIVE_ELF) \
@@ -1540,6 +1571,56 @@ $(BUILD_DIR)/process_lifecycle_exit_with_child.o: \
 		-DMINIRV_LIFECYCLE_TEST_EXIT_WITH_CHILD \
 		-c $< -o $@
 
+PROCESS_REAPER_TEST_SOURCE := \
+	../kernel/core/process/tests/process_reaper_smoke.c
+PROCESS_REAPER_TEST_HEADERS := \
+	../kernel/core/process/process_internal.h \
+	../kernel/core/scheduler/scheduler_internal.h \
+	../kernel/core/sync/sync_internal.h \
+	../kernel/core/vm/vm_internal.h \
+	../kernel/include/api/core/memory.h \
+	../kernel/include/api/core/process.h \
+	../kernel/include/api/core/scheduler.h \
+	../kernel/include/api/core/usercopy.h \
+	../kernel/include/base/constants.h \
+	../kernel/include/base/error.h
+
+$(BUILD_DIR)/process_reaper_smoke.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/process_reaper_negative.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-DMINIRV_REAPER_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/process_reaper_exit.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-DMINIRV_REAPER_TEST_EXIT -c $< -o $@
+
+$(BUILD_DIR)/process_reaper_duplicate.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-DMINIRV_REAPER_TEST_DUPLICATE -c $< -o $@
+
+$(BUILD_DIR)/process_reaper_invalid.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-DMINIRV_REAPER_TEST_INVALID -c $< -o $@
+
+$(BUILD_DIR)/process_reaper_locked.o: \
+		$(PROCESS_REAPER_TEST_SOURCE) \
+		$(PROCESS_REAPER_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_PROCESS_REAPER_TEST_HARTS=4 \
+		-DMINIRV_REAPER_TEST_LOCKED -c $< -o $@
+
 $(BUILD_DIR)/scheduler_test_context_probe.o: \
 		../kernel/core/scheduler/tests/context_probe.S \
 		../kernel/core/scheduler/tests/scheduler_test.h \
@@ -2172,6 +2253,48 @@ $(PROCESS_LIFECYCLE_EXIT_WITH_CHILD_ELF): \
 		$(BUILD_DIR)/scheduler_context.o \
 		$(BUILD_DIR)/process_lifecycle_exit_with_child.o \
 		-o $@
+
+PROCESS_REAPER_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+	$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/process.o $(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/scheduler_context.o
+
+$(PROCESS_REAPER_SMOKE_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_smoke.o -o $@
+
+$(PROCESS_REAPER_NEGATIVE_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_negative.o -o $@
+
+$(PROCESS_REAPER_EXIT_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_exit.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_exit.o -o $@
+
+$(PROCESS_REAPER_DUPLICATE_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_duplicate.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_duplicate.o -o $@
+
+$(PROCESS_REAPER_INVALID_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_invalid.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_invalid.o -o $@
+
+$(PROCESS_REAPER_LOCKED_ELF): $(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_locked.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(PROCESS_REAPER_COMMON_OBJECTS) \
+		$(BUILD_DIR)/process_reaper_locked.o -o $@
 
 $(SCHEDULER_SMOKE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \

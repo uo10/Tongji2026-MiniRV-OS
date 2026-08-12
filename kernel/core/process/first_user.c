@@ -152,6 +152,7 @@ void process_create_first_user(void)
   }
   spinlock_release(&process->lock);
 
+  process_register_system_reaper(process);
   scheduler_prepare_process(
       process, first_user_entry, (void *)0);
   first_user_process = process;

@@ -1,8 +1,8 @@
 # kernel/core/process
 
 - 模块负责人：A
-- 当前状态：PCB、进程生命周期、`fork`、ELF `exec`、首次用户进程及进程类系统调用注册已实现
-- 当前分支：`feat/a-first-user`
+- 当前状态：PCB、进程生命周期、系统收养者、`fork`、ELF `exec`、首次用户进程及进程类系统调用注册已实现
+- 当前分支：`feat/a-process-reaper`
 
 ## 模块职责
 
@@ -13,6 +13,7 @@
 - 提供 RUNNABLE、RUNNING、SLEEPING 和 ZOMBIE 基础状态转换。
 - 按睡眠通道实现真实阻塞与无阻塞唤醒。
 - 完成进程退出、父进程等待、退出状态复制和僵尸进程回收。
+- 将 PID 1 注册为系统收养者，在普通父进程退出时原子重挂接其存活或僵尸子进程。
 - 以事务方式深复制用户地址空间、Trap frame 和不透明进程 I/O 上下文。
 - 校验并加载 ELF64/RISC-V 可执行文件，建立带 guard page 的用户栈并事务式替换当前进程映像。
 - 注册 `fork`、`exit`、`wait` 和 `exec` 四个进程类系统调用处理函数。
@@ -21,7 +22,6 @@
 
 ## 模块不负责什么
 
-- 不实现孤儿进程托管或系统回收者策略。
 - 不解析路径、inode 或文件内容；ELF 字节只通过 B 的公共 VFS 内核读取接口取得。
 - 不定义或访问 `struct process_io` 的内部字段。
 - 不实现文件描述符、inode、file 或文件类系统调用。
@@ -39,6 +39,8 @@
 - `tests/run_process_tests.ps1`：符号、链接、QEMU 正反向测试。
 - `tests/process_lifecycle_smoke.c`：父子等待、退出、用户状态复制和锁交接测试。
 - `tests/run_process_lifecycle_tests.ps1`：生命周期符号、QEMU 正向、故障注入和 fail-stop 测试。
+- `tests/process_reaper_smoke.c`：4 hart 孤儿重挂接、已有僵尸唤醒、PID 1 等待回收和资源恢复测试。
+- `tests/run_process_reaper_tests.ps1`：系统收养者生产符号、正反向和注册/退出 fail-stop 测试。
 - `tests/fork_smoke.c` 与 `tests/fork_program.S`：真实 U-mode 父子返回、寄存器、隔离和回收测试。
 - `tests/fork_process_io_double.c`：只用于 A 测试的 B 公共接口替身，不进入生产镜像。
 - `tests/run_fork_tests.ps1`：生产链接、QEMU 正反向、回滚和 fail-stop 测试。
@@ -87,19 +89,23 @@
 - `exec` 不创建、复制或销毁 `process_io`，成功和失败都保留当前进程原有 I/O 上下文。
 - 首进程先取得新 `process_io` 和完整用户映像，全部就绪后才把二者提交给 PID 1；提交前失败必须销毁 I/O、关闭 VFS 文件并回收全部新页。
 - 首进程提交成功后 PCB 拥有新的地址空间、Trap frame 和 `process_io`，旧的空地址空间在 PCB 锁外销毁。
-- 孤儿进程托管接入前，仍有子进程的进程不得退出。
+- PID 1 的 PCB 在注册为系统收养者后保持常驻，不允许通过 `process_abort`、`process_exit` 或 `process_reap` 销毁。
+- 普通进程退出时，其直接子进程的父 PID 在进入 ZOMBIE 前统一改为 PID 1；子进程原有 PCB、地址空间和 I/O 所有权不变。
+- 已经是 ZOMBIE 的孤儿由 PID 1 的 `process_wait` 取得回收责任，仍存活的孤儿在后续退出时直接唤醒 PID 1。
 
 ## 锁和并发约定
 
 - 进程表锁保护槽位认领、PID 分配及父子关系建立/回收。
 - 单个 PCB 锁保护状态、运行 hart、睡眠通道和资源字段。
 - 同时需要两类锁时，顺序固定为进程表锁再到 PCB 锁。
-- 等待锁串行化子进程退出可见性、父进程扫描和入睡交接。
+- 等待锁串行化子进程退出可见性、父进程扫描、孤儿重挂接和入睡交接。
+- 孤儿重挂接始终按“等待锁，再到单个 PCB 锁”的顺序逐项更新，不同时持有两个 PCB 锁。
 - `process_sleep` 要求调用方恰好持有一个自旋锁；它在持有 PCB 锁后释放该锁，恢复执行前重新取得原锁。
 - `process_exit` 和 `process_wait` 的公开入口要求调用方不持有自旋锁且中断禁用深度为零。
 - `process_fork` 也要求无自旋锁、无中断禁用嵌套；调用 B 的克隆和销毁接口时不持有 PCB 锁。
 - `process_exec_syscall` 同样要求无自旋锁、无中断禁用嵌套；VFS I/O、页分配和地址空间销毁期间不持有 PCB 锁。
 - `process_create_first_user` 只能由 hart 0 在无当前进程、无自旋锁和无中断禁用嵌套时调用一次；可能睡眠的后期文件系统初始化在 PID 1 的调度上下文内执行。
+- 系统收养者注册是 A 私有的一次性操作，只接受 hart 0 创建的 EMBRYO 状态 PID 1；非法、重复或持锁注册进入 fail-stop。
 - 当前进程绑定和解绑使用短暂的中断嵌套临界区。
 - 任何地址空间释放、页释放或未来 I/O 销毁都不得持有 PCB 锁。
 - `process_wakeup` 可以在中断路径调用，不睡眠，也不执行 I/O。
@@ -111,6 +117,7 @@
 - `process_fork` 在父进程返回正数子 PID，在子进程返回 0；资源不足返回 `MINIRV_ENOMEM`，调用上下文不完整返回 `MINIRV_EINVAL`。
 - `exec` 成功后不返回旧映像，新程序入口取得 `a0=argc`、`a1=argv`；失败返回负错误码并从旧映像继续执行。
 - `process_create_first_user` 成功发布 PID 1 后返回；重复调用、错误 hart、进程上下文调用或持锁调用进入 fail-stop，PID 1 的后续初始化失败同样 fail-stop。
+- 已注册的 PID 1 调用 `process_exit` 会进入 fail-stop，不允许系统失去孤儿回收者。
 - 非法 ELF、段重叠、零页映射、非法入口、相对路径和参数超限返回 `MINIRV_EINVAL`；用户指针错误返回 `MINIRV_EFAULT`，短读或 VFS I/O 错误返回 `MINIRV_EIO`。
 - `process_wait(0)` 回收任一 ZOMBIE 子进程并返回其正数 PID。
 - 非零状态地址必须是当前地址空间内可写的用户地址；复制失败返回 `MINIRV_EFAULT`。
@@ -146,14 +153,17 @@ EMBRYO  -> REAPING -> UNUSED
 - ELF 头、程序头、段范围、权限、重叠、入口和保留地址必须经过校验；`p_memsz-p_filesz` 必须清零。
 - 成功 exec 后旧用户页全部回收，通用寄存器清零，参数顺序、空终止项、16 字节栈对齐和 guard page 均符合 ABI。
 - ELF 短读、VFS 读错、无效参数和内存耗尽必须关闭文件并完整保留旧地址空间、旧数据及 `process_io`。
-- 未持锁休眠、空通道、持锁 wait/exit/fork、无当前进程 fork、所有权不匹配和带活动子进程退出必须 fail-stop。
+- 未持锁休眠、空通道、持锁 wait/exit/fork、无当前进程 fork 和所有权不匹配必须 fail-stop；未注册系统收养者时带活动子进程退出也必须 fail-stop。
 - 无当前进程或持有自旋锁调用 exec 必须 fail-stop。
 - PID 1 必须且只能创建一次，以 `argc=1`、`argv={"init", NULL}` 进入 `/init`，且保留 ELF 页权限、guard page 和 16 字节栈对齐。
+- 普通父进程退出时，存活子进程和已有 ZOMBIE 子进程必须原子重挂接到 PID 1；PID 1 必须被唤醒并取得最终回收责任。
+- 多代进程全部回收后，除常驻 PID 1 外的 PCB 和物理页必须恢复到建立子树前的基线。
+- PID 1 退出、重复注册、非 PID 1 注册和持锁注册系统收养者必须 fail-stop。
 - 后期文件系统初始化、I/O 上下文创建、VFS 读取和内存分配失败必须保持空 PID 1 地址空间并回收所有临时资源。
 - 重复创建、非 hart 0、已有当前进程或持有自旋锁调用首次用户进程入口必须 fail-stop。
 - 集成生产 ELF 必须链接真实 B 对象，不包含未解析符号，也不得从 A 源码包含 B 私有头文件。
 
 ## 后续工作
 
-- 在后续 A 分支建立系统回收者并实现孤儿进程重新托管。
+- 实现 `kill` 及被杀进程在睡眠、系统调用和用户态返回路径中的一致终止语义。
 - 待外部中断与 B 的设备中断分发公共契约就绪后，进行 `/init -> /sh` 端到端交互验收。

@@ -1,8 +1,8 @@
 # boot
 
 - 模块负责人：A
-- 当前状态：启动、M/S 特权级切换、A/B 初始化编排、首次用户进程与真实生产镜像链接已实现
-- 当前扩展分支：`feat/a-first-user`
+- 当前状态：启动、M/S 特权级切换、A/B 初始化编排、常驻 PID 1 系统收养者与真实生产镜像链接已实现
+- 当前扩展分支：`feat/a-process-reaper`
 
 ## 模块职责
 
@@ -75,6 +75,7 @@ make -C boot test-user-trap
 make -C boot test-syscall
 make -C boot test-process
 make -C boot test-process-lifecycle
+make -C boot test-process-reaper
 make -C boot test-scheduler
 make -C boot test-preemption
 make -C boot test-fork
@@ -90,7 +91,7 @@ make -C boot test `
   QEMU=D:/tools/qemu/bin/qemu-system-riscv64.exe
 ```
 
-`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证；fork 测试验证父子返回语义、Trap 上下文清理、地址空间隔离、I/O 引用生命周期及多阶段失败回滚；exec 测试验证 ELF 校验、段权限、BSS、参数栈、原子映像替换、I/O 保留和多类失败回滚；首次用户进程测试验证 PID 1、`/init` 参数、A/B 初始化顺序、多阶段资源回滚和非法调用 fail-stop。每组测试均包含故障注入或反向检查。
+`test` 会运行当前全部 A 模块测试；各模块也可以通过对应的 `test-*` 目标单独运行。启动测试会检查 ELF64/RISC-V 类型、入口地址、关键符号和未解析符号，并在 QEMU 中以 4 hart 验证 BSS 清零、独立栈、设备树地址、`satp` 与中断状态。VM 克隆测试验证稀疏用户映射的独立物理副本、权限保持、4-hart 并发克隆、保留页排除、MMIO 拒绝和内存耗尽回滚；同步测试验证自旋锁竞争和中断嵌套；睡眠锁测试验证进程真实阻塞、唤醒、持锁让出、跨 hart 所有权及非法调用 fail-stop；中断测试验证每 hart 真实周期 tick 与 PLIC context；Trap 测试验证寄存器保存和异常 fail-stop；用户 Trap 测试验证真实 U-mode、`ecall`、页表切换、跨 hart 系统调用恢复、寄存器保持和非法返回 fail-stop；系统调用测试验证并发注册、上下文分发、参数读取及错误路径；进程基础测试验证 PCB、PID、跨 hart 迁移和资源回收；进程生命周期测试验证无丢失唤醒的阻塞、父子退出等待、用户状态复制和非法锁上下文；系统收养者测试验证普通父进程退出时把存活及 ZOMBIE 子进程重挂接到 PID 1、无丢失唤醒地回收退出状态，并覆盖资源恢复和非法注册/退出 fail-stop；调度器测试验证真实 RV64 上下文切换、多 hart 排他调度、主动让出和空队列；抢占测试使用 4 个不主动让出的 U-mode CPU 密集进程占满 4 hart，验证第 5 个进程只能依靠时钟抢占运行，并覆盖跨 hart 恢复、寄存器保持、非法上下文 fail-stop 与关闭时钟后的饥饿见证；fork 测试验证父子返回语义、Trap 上下文清理、地址空间隔离、I/O 引用生命周期及多阶段失败回滚；exec 测试验证 ELF 校验、段权限、BSS、参数栈、原子映像替换、I/O 保留和多类失败回滚；首次用户进程测试验证常驻 PID 1、`/init` 参数、A/B 初始化顺序、多阶段资源回滚和非法调用 fail-stop。每组测试均包含故障注入或反向检查。
 
 ## 验收标准
 
@@ -100,3 +101,4 @@ make -C boot test `
 - 实现不依赖宿主 libc，A 源码不直接包含 `kernel/io` 私有头文件；生产 ELF 通过公共契约链接真实 B 对象。
 - 后续扩展 `kernel_main` 时必须保持 `docs/INTEGRATION.md` 的公共初始化顺序。
 - PID 1 只能由 hart 0 创建一次，且 `filesystem_init_late` 必须在可睡眠的 PID 1 调度上下文执行。
+- PID 1 必须保持常驻并作为系统收养者回收普通父进程退出后留下的孤儿进程。

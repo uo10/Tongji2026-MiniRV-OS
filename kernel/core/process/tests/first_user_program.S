@@ -9,7 +9,6 @@
     .equ FIRST_USER_DATA, 0x12000
     .equ FIRST_USER_STACK_BASE, 0x3fffffd000
     .equ FIRST_USER_STACK_TOP, 0x3fffffe000
-    .equ SYS_EXIT, 2
     .equ SYS_REPORT, 117
 
     .macro check_zero register
@@ -94,9 +93,8 @@ exec_test_target_program_start:
     li a7, SYS_REPORT
     ecall
     bnez a0, .Lfirst_user_failure
-    li a0, 0x41
-    li a7, SYS_EXIT
-    ecall
+.Lfirst_user_resident:
+    j .Lfirst_user_resident
 
 .Lfirst_user_failure:
     li a0, 2
@@ -104,9 +102,6 @@ exec_test_target_program_start:
     li a2, 0
     li a3, 0
     li a7, SYS_REPORT
-    ecall
-    li a0, 0x7f
-    li a7, SYS_EXIT
     ecall
 .Lfirst_user_hang:
     j .Lfirst_user_hang

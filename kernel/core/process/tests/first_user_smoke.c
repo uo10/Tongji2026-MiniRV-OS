@@ -50,6 +50,7 @@ static volatile u64 first_user_test_failure_reports;
 static struct process *first_user_test_process;
 static struct address_space *first_user_test_initial_space;
 static u64 first_user_test_initial_free_pages;
+static volatile u64 first_user_test_resident_free_pages;
 static void *first_user_test_held_pages;
 static struct spinlock first_user_test_lock;
 
@@ -273,8 +274,13 @@ static i64 report_handler(void)
       record_failure(1ULL << (u32)(-validation));
     }
     first_user_test_process = process_current();
+    first_user_test_resident_free_pages =
+        memory_free_pages();
     riscv_memory_fence();
     (void)atomic_add(&first_user_test_target_reports, 1);
+#ifdef MINIRV_FIRST_USER_TEST_ROLLBACK
+    process_exit(0x41);
+#endif
   } else {
     record_failure(1ULL << 10);
     (void)atomic_add(&first_user_test_failure_reports, 1);
@@ -424,17 +430,19 @@ static i32 first_failure_code(u64 failures)
 }
 
 __attribute__((unused))
-static void validate_and_reap(void)
+static void validate_completion(void)
 {
 #ifdef MINIRV_FIRST_USER_TEST_ROLLBACK
   const u64 expected_late_calls = 5;
   const u64 expected_io_creates = 4;
   const u64 expected_io_destroys = 3;
+  const u64 expected_io_live = 0;
   const u64 expected_vfs_opens = 3;
 #else
   const u64 expected_late_calls = 1;
   const u64 expected_io_creates = 1;
-  const u64 expected_io_destroys = 1;
+  const u64 expected_io_destroys = 0;
+  const u64 expected_io_live = 1;
   const u64 expected_vfs_opens = 1;
 #endif
 
@@ -443,19 +451,23 @@ static void validate_and_reap(void)
       first_user_test_failure_reports != 0 ||
       first_user_test_process->id != 1 ||
       first_user_test_process->parent_id != 0 ||
-      first_user_test_process->exit_status != 0x41 ||
       first_user_test_storage_late_count() !=
           expected_late_calls ||
       fork_test_io_create_count() != expected_io_creates ||
       fork_test_io_clone_count() != 0 ||
       fork_test_io_destroy_count() != expected_io_destroys ||
-      fork_test_io_live_count() != 0 ||
+      fork_test_io_live_count() != expected_io_live ||
       fork_test_io_error_count() != 0 ||
       exec_test_vfs_open_count() != expected_vfs_opens ||
       vfs_is_balanced() == 0) {
     record_failure(1ULL << 8);
   }
 
+#ifdef MINIRV_FIRST_USER_TEST_ROLLBACK
+  if (first_user_test_process->exit_status != 0x41 ||
+      fork_test_io_live_count() != 0) {
+    record_failure(1ULL << 9);
+  }
   process_reap(first_user_test_process);
   if (scheduler_run_once() != 0 ||
       process_count_state(PROCESS_UNUSED) !=
@@ -464,6 +476,23 @@ static void validate_and_reap(void)
           first_user_test_initial_free_pages) {
     record_failure(1ULL << 9);
   }
+#else
+  if (process_state_read(first_user_test_process) !=
+          PROCESS_RUNNABLE ||
+      process_current_io() != (struct process_io *)0 ||
+      first_user_test_process->io ==
+          (struct process_io *)0 ||
+      fork_test_io_live_count() != 1 ||
+      process_count_state(PROCESS_UNUSED) !=
+          MINIRV_PROCESS_TABLE_CAPACITY - 1U ||
+      first_user_test_resident_free_pages == 0 ||
+      first_user_test_resident_free_pages >=
+          first_user_test_initial_free_pages ||
+      memory_free_pages() !=
+          first_user_test_resident_free_pages) {
+    record_failure(1ULL << 9);
+  }
+#endif
 #ifdef MINIRV_FIRST_USER_TEST_FORCE_FAILURE
   record_failure(1ULL << 10);
 #endif
@@ -524,18 +553,25 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   run_fail_stop_case((u32)hart_id);
 
 #ifndef MINIRV_FIRST_USER_FAIL_STOP_CASE
+#ifdef MINIRV_FIRST_USER_TEST_ROLLBACK
   while (first_user_test_process == (struct process *)0 ||
          process_state_read(first_user_test_process) !=
              PROCESS_ZOMBIE) {
     (void)scheduler_run_once();
   }
+#else
+  while (first_user_test_target_reports == 0 &&
+         first_user_test_failure_reports == 0) {
+    (void)scheduler_run_once();
+  }
+#endif
 
   (void)atomic_add(&first_user_test_quiescent_harts, 1);
   if (hart_id == 0) {
     wait_for_counter(
         &first_user_test_quiescent_harts,
         MINIRV_FIRST_USER_TEST_HARTS);
-    validate_and_reap();
+    validate_completion();
     finish_test(
         first_user_test_failures == 0
             ? 0
