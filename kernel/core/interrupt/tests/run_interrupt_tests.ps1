@@ -15,7 +15,13 @@ param(
   [string]$NegativeElf,
 
   [Parameter(Mandatory = $true)]
-  [string]$InvalidSourceElf
+  [string]$InvalidSourceElf,
+
+  [Parameter(Mandatory = $true)]
+  [string]$DuplicateHandlerElf,
+
+  [Parameter(Mandatory = $true)]
+  [string]$LateHandlerElf
 )
 
 $ErrorActionPreference = 'Stop'
@@ -45,6 +51,8 @@ function Assert-InterruptSymbols {
   $requiredSymbols = @(
     'interrupt_system_init',
     'interrupt_cpu_init',
+    'interrupt_register_source_handler',
+    'interrupt_dispatch_source',
     'interrupt_enable_timer',
     'interrupt_enable_source',
     'interrupt_claim',
@@ -148,8 +156,12 @@ Assert-InterruptSymbols
 $positiveExit = Invoke-QemuCase 'interrupt-smoke' $SmokeElf $true
 $negativeExit = Invoke-QemuCase 'interrupt-negative' $NegativeElf $false
 Assert-QemuFailStop 'interrupt-invalid-source' $InvalidSourceElf
+Assert-QemuFailStop 'interrupt-duplicate-handler' $DuplicateHandlerElf
+Assert-QemuFailStop 'interrupt-late-handler' $LateHandlerElf
 
 Write-Host "Interrupt symbols and linkage: PASS"
 Write-Host "QEMU 4-hart timer and PLIC foundation: PASS (exit $positiveExit)"
 Write-Host "QEMU injected-failure test: PASS (observed exit $negativeExit)"
 Write-Host "QEMU invalid PLIC source fail-stop: PASS"
+Write-Host "QEMU duplicate source handler fail-stop: PASS"
+Write-Host "QEMU late source handler registration fail-stop: PASS"

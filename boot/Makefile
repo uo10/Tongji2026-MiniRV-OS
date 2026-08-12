@@ -5,6 +5,8 @@ NM := $(TOOLCHAIN_PREFIX)nm
 READELF := $(TOOLCHAIN_PREFIX)readelf
 QEMU ?= qemu-system-riscv64
 POWERSHELL ?= powershell.exe
+PYTHON ?= python3
+FS_IMAGE ?= ../fs.img
 
 BUILD_DIR := build
 IO_BUILD_DIR ?= ../build/io
@@ -38,6 +40,10 @@ INTERRUPT_SMOKE_ELF := $(BUILD_DIR)/interrupt-smoke.elf
 INTERRUPT_NEGATIVE_ELF := $(BUILD_DIR)/interrupt-negative.elf
 INTERRUPT_INVALID_SOURCE_ELF := \
 	$(BUILD_DIR)/interrupt-invalid-source.elf
+INTERRUPT_DUPLICATE_HANDLER_ELF := \
+	$(BUILD_DIR)/interrupt-duplicate-handler.elf
+INTERRUPT_LATE_HANDLER_ELF := \
+	$(BUILD_DIR)/interrupt-late-handler.elf
 KLOG_SMOKE_ELF := $(BUILD_DIR)/klog-smoke.elf
 KLOG_NEGATIVE_ELF := $(BUILD_DIR)/klog-negative.elf
 KLOG_DUPLICATE_INIT_ELF := \
@@ -281,7 +287,8 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	test-interrupt test-klog test-trap test-syscall test-process \
 	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
-	test-preemption test-fork test-exec test-first-user io-production
+	test-preemption test-fork test-exec test-first-user \
+	test-system-integration io-production
 
 all: $(PRODUCTION_ELF)
 
@@ -291,6 +298,13 @@ test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user
+
+test-system-integration: $(PRODUCTION_ELF)
+	$(PYTHON) tests/run_system_integration_test.py \
+		--kernel "$(PRODUCTION_ELF)" \
+		--image "$(FS_IMAGE)" \
+		--qemu-path "$(QEMU)" \
+		--timeout 20
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -366,7 +380,9 @@ test-sleeplock: $(PRODUCTION_ELF) $(SLEEPLOCK_SMOKE_ELF) \
 		-WithSpinlockElf "$(SLEEPLOCK_WITH_SPINLOCK_ELF)"
 
 test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
-		$(INTERRUPT_NEGATIVE_ELF) $(INTERRUPT_INVALID_SOURCE_ELF)
+		$(INTERRUPT_NEGATIVE_ELF) $(INTERRUPT_INVALID_SOURCE_ELF) \
+		$(INTERRUPT_DUPLICATE_HANDLER_ELF) \
+		$(INTERRUPT_LATE_HANDLER_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
 		-File ../kernel/core/interrupt/tests/run_interrupt_tests.ps1 \
 		-Nm "$(NM)" \
@@ -374,7 +390,9 @@ test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
 		-ProductionElf "$(PRODUCTION_ELF)" \
 		-SmokeElf "$(INTERRUPT_SMOKE_ELF)" \
 		-NegativeElf "$(INTERRUPT_NEGATIVE_ELF)" \
-		-InvalidSourceElf "$(INTERRUPT_INVALID_SOURCE_ELF)"
+		-InvalidSourceElf "$(INTERRUPT_INVALID_SOURCE_ELF)" \
+		-DuplicateHandlerElf "$(INTERRUPT_DUPLICATE_HANDLER_ELF)" \
+		-LateHandlerElf "$(INTERRUPT_LATE_HANDLER_ELF)"
 
 test-klog: $(PRODUCTION_ELF) $(KLOG_SMOKE_ELF) \
 		$(KLOG_NEGATIVE_ELF) $(KLOG_DUPLICATE_INIT_ELF) \
@@ -1471,6 +1489,24 @@ $(BUILD_DIR)/interrupt_invalid_source.o: \
 	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
 		-DMINIRV_INTERRUPT_TEST_INVALID_SOURCE -c $< -o $@
 
+$(BUILD_DIR)/interrupt_duplicate_handler.o: \
+		../kernel/core/interrupt/tests/interrupt_smoke.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/interrupt/tests/interrupt_test_vector.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
+		-DMINIRV_INTERRUPT_TEST_DUPLICATE_HANDLER -c $< -o $@
+
+$(BUILD_DIR)/interrupt_late_handler.o: \
+		../kernel/core/interrupt/tests/interrupt_smoke.c \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/interrupt/tests/interrupt_test_vector.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/arch/riscv/csr.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_INTERRUPT_TEST_HARTS=4 \
+		-DMINIRV_INTERRUPT_TEST_LATE_HANDLER -c $< -o $@
+
 $(BUILD_DIR)/trap_register_probe.o: \
 		../kernel/core/trap/tests/trap_register_probe.S | $(BUILD_DIR)
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -2143,6 +2179,26 @@ $(INTERRUPT_INVALID_SOURCE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/interrupt_test_vector.o \
 		$(BUILD_DIR)/interrupt_invalid_source.o -o $@
+
+$(INTERRUPT_DUPLICATE_HANDLER_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_duplicate_handler.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_duplicate_handler.o -o $@
+
+$(INTERRUPT_LATE_HANDLER_ELF): $(BUILD_DIR)/entry.o \
+		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_late_handler.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(BUILD_DIR)/entry.o $(BUILD_DIR)/spinlock.o \
+		$(BUILD_DIR)/interrupt.o \
+		$(BUILD_DIR)/interrupt_test_vector.o \
+		$(BUILD_DIR)/interrupt_late_handler.o -o $@
 
 $(KLOG_SMOKE_ELF): $(KLOG_COMMON_OBJECTS) \
 		$(BUILD_DIR)/klog_smoke.o linker.ld

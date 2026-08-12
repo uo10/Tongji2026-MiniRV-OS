@@ -1,8 +1,8 @@
 # kernel/core/trap
 
 - 模块负责人：A
-- 当前状态：内核/用户 Trap、系统调用交接、时钟抢占、fork 克隆、exec 替换、PID 1 首次上下文提交与被杀进程返回拦截已实现
-- 当前分支：`feat/a-process-kill`
+- 当前状态：内核/用户 Trap、系统调用交接、时钟抢占、UART 外部中断分发、fork/exec 与进程终止已实现
+- 当前分支：`feat/a-system-integration`
 
 ## 模块职责
 
@@ -34,6 +34,8 @@
 - PID 1 在内核调度上下文构建完整 `/init` 映像后新建 Trap frame，一次提交地址空间、用户寄存器和首次返回状态。
 - 每次用户态返回前检查当前进程终止标记；被杀进程直接进入统一退出路径，不再执行下一条用户指令。
 - 内核态时钟 Trap 只完成 tick 记账，不在任意内核临界区触发调度。
+- 外部中断先 claim PLIC source，再交给 interrupt 模块的注册表分发，最后 complete 同一个 source。
+- 未注册的外部中断 source 在 complete 后进入 fail-stop，避免 PLIC 源保持未完成状态。
 - 未知内核异常、用户非法指令、错误映射和非法调用上下文均进入关闭中断的 fail-stop。
 
 ## 已实现的公共接口
@@ -75,6 +77,7 @@
 
 - 文件类系统调用由 B 注册到 A 的系统调用核心，用户 Trap 不直接调用 B 的私有处理函数。
 - 当前用户 Trap 基础不依赖任何 B 私有实现。
+- UART 设备处理器经 B 的公共 `uart_handle_interrupt` 注册；Trap 不包含 B 私有头文件。
 
 ## 测试与验收标准
 

@@ -82,8 +82,12 @@ int trap_dispatch_supervisor_interrupt(u64 cause)
     u32 source = interrupt_claim();
 
     if (source != 0) {
+      int handled = interrupt_dispatch_source(source);
+
       interrupt_complete(source);
-      trap_fail_stop();
+      if (handled == 0) {
+        trap_fail_stop();
+      }
     }
 
     return 1;

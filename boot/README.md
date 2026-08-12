@@ -1,8 +1,8 @@
 # boot
 
 - 模块负责人：A
-- 当前状态：启动、M/S 特权级切换、A/B 初始化编排、内核日志、常驻 PID 1 系统收养者、进程终止系统调用与真实生产镜像链接已实现
-- 当前扩展分支：`feat/a-klog`
+- 当前状态：启动、A/B 初始化编排、内核日志、PID 1、UART 外部中断与真实 Shell 输入链路已实现
+- 当前扩展分支：`feat/a-system-integration`
 
 ## 模块职责
 
@@ -50,12 +50,13 @@
 4. 启动代码配置委托、PMP、计数器权限、机器时钟、`satp`、`mstatus` 与 `mepc`。
 5. `mret` 进入 S Mode，关闭 S Mode 中断并安装早期 Trap 停机入口。
 6. 所有 hart 调用 `kernel_main` 并初始化各自的中断嵌套状态。
-7. hart 0 先调用 `uart_init_early` 和 `klog_system_init`，输出启动信息，再初始化物理页分配器、Sv39 内核页表、PLIC、进程表、调度器、内核 Trap 和系统调用表。
+7. hart 0 先调用 `uart_init_early` 和 `klog_system_init`，输出启动信息，再初始化物理页分配器、Sv39 内核页表和 PLIC，并把公共 `uart_handle_interrupt` 注册到 UART source 10。
 8. hart 0 注册 `fork/exit/wait/exec/kill`，初始化用户 Trap，再依次调用控制台、块设备、缓冲区、文件系统早期初始化和文件类系统调用注册。
 9. hart 0 调用 `process_create_first_user` 发布 PID 1；PID 1 首次被调度后在可睡眠上下文调用 `filesystem_init_late`，取得 B 的 I/O 上下文并加载 `/init`。
 10. 其他 hart 等待全局状态就绪，随后各自写入 `satp`、刷新 TLB 并初始化 PLIC context。
 11. 每个 hart 安装内核 Trap 向量，再启用 Supervisor 时钟和全局 S 中断。
-12. 所有 hart 记录启动状态并进入各自的调度循环；没有可运行进程时通过 `wfi` 等待时钟或设备事件。
+12. hart 0 启用 PLIC UART source 10 与 Supervisor 外部中断。
+13. 所有 hart 记录启动状态并进入各自的调度循环；没有可运行进程时通过 `wfi` 等待时钟或设备事件。
 
 ## 构建与测试
 
@@ -84,6 +85,7 @@ make -C boot test-preemption
 make -C boot test-fork
 make -C boot test-exec
 make -C boot test-first-user
+make -C boot test-system-integration FS_IMAGE=../fs.img
 ```
 
 例如：
@@ -106,3 +108,4 @@ make -C boot test `
 - PID 1 只能由 hart 0 创建一次，且 `filesystem_init_late` 必须在可睡眠的 PID 1 调度上下文执行。
 - PID 1 必须保持常驻并作为系统收养者回收普通父进程退出后留下的孤儿进程。
 - 内核日志必须只通过 B 的公共 UART 字符接口输出；普通日志不得交错，panic 必须在持锁故障路径中仍可输出并停机。
+- 生产镜像必须从文件系统加载 `/init` 和 `/sh`，通过 UART 外部中断接收 `help`，唤醒控制台读取并返回下一次 Shell 提示符。

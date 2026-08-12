@@ -18,6 +18,7 @@ static volatile u64 interrupt_test_arrived;
 static volatile u64 interrupt_test_failures;
 static volatile u64 interrupt_test_plic_enabled;
 static volatile u64 interrupt_test_plic_hart0_disabled;
+static volatile u64 interrupt_test_handler_calls;
 
 static u64 atomic_add(volatile u64 *address, u64 value)
 {
@@ -30,6 +31,11 @@ static u64 atomic_add(volatile u64 *address, u64 value)
       : "memory");
 
   return previous;
+}
+
+static void interrupt_test_source_handler(void)
+{
+  (void)atomic_add(&interrupt_test_handler_calls, 1);
 }
 
 static void record_failure(u64 failure_mask)
@@ -80,6 +86,15 @@ void interrupt_test_handle(void)
 static void validate_plic(u32 hart_id)
 {
   u32 source = MINIRV_PLIC_SOURCE_UART;
+
+  if (interrupt_dispatch_source(
+          MINIRV_PLIC_SOURCE_VIRTIO) != 0) {
+    record_failure(1ULL << 12);
+  }
+
+  if (interrupt_dispatch_source(source) == 0) {
+    record_failure(1ULL << 13);
+  }
 
   if (interrupt_source_is_enabled(source) != 0) {
     record_failure(1ULL << 1);
@@ -146,6 +161,14 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
 
   if (hart_id == 0) {
     interrupt_system_init();
+    interrupt_register_source_handler(
+        MINIRV_PLIC_SOURCE_UART,
+        interrupt_test_source_handler);
+#ifdef MINIRV_INTERRUPT_TEST_DUPLICATE_HANDLER
+    interrupt_register_source_handler(
+        MINIRV_PLIC_SOURCE_UART,
+        interrupt_test_source_handler);
+#endif
     riscv_memory_fence();
     interrupt_test_start = 1;
   } else {
@@ -156,6 +179,14 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   }
 
   interrupt_cpu_init();
+
+#ifdef MINIRV_INTERRUPT_TEST_LATE_HANDLER
+  if (hart_id == 0) {
+    interrupt_register_source_handler(
+        MINIRV_PLIC_SOURCE_VIRTIO,
+        interrupt_test_source_handler);
+  }
+#endif
 
 #ifdef MINIRV_INTERRUPT_TEST_INVALID_SOURCE
   if (hart_id == 0) {
@@ -211,6 +242,11 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
           MINIRV_INTERRUPT_TEST_TICKS) {
         record_failure(1ULL << 9);
       }
+    }
+
+    if (interrupt_test_handler_calls !=
+        MINIRV_INTERRUPT_TEST_HARTS) {
+      record_failure(1ULL << 14);
     }
 
 #ifdef MINIRV_INTERRUPT_TEST_FORCE_FAILURE

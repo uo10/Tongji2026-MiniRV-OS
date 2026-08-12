@@ -38,6 +38,9 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     memory_system_init();
     vm_system_init();
     interrupt_system_init();
+    interrupt_register_source_handler(
+        MINIRV_PLIC_SOURCE_UART,
+        uart_handle_interrupt);
     process_system_init();
     scheduler_system_init();
     trap_system_init();
@@ -78,6 +81,10 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   vm_cpu_init();
   interrupt_cpu_init();
   trap_cpu_init();
+  if (hart_id == 0) {
+    interrupt_enable_source(MINIRV_PLIC_SOURCE_UART);
+    interrupt_enable_external();
+  }
 
   if (hart_id < MINIRV_BOOT_MAX_HARTS) {
     boot_hart_online[hart_id] = 1;

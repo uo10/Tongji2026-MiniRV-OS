@@ -15,6 +15,8 @@ static volatile u32 interrupt_initialized;
 static volatile u32
     interrupt_cpu_initialized[MINIRV_BOOT_MAX_HARTS];
 static volatile u64 timer_ticks[MINIRV_BOOT_MAX_HARTS];
+static interrupt_source_handler_t
+    source_handlers[MINIRV_PLIC_MAX_SOURCE + 1U];
 
 __attribute__((noreturn))
 static void interrupt_fail_stop(void)
@@ -136,6 +138,54 @@ void interrupt_cpu_init(void)
   riscv_clear_sip(RISCV_SIP_SSIP);
   riscv_memory_fence();
   interrupt_cpu_initialized[hart_id] = 1;
+}
+
+INTERRUPT_PUBLIC
+void interrupt_register_source_handler(
+    u32 source,
+    interrupt_source_handler_t handler)
+{
+  u32 hart_id;
+
+  if (current_hart_id() != 0 ||
+      interrupt_initialized == 0 ||
+      handler == (interrupt_source_handler_t)0) {
+    interrupt_fail_stop();
+  }
+
+  for (hart_id = 0;
+       hart_id < MINIRV_BOOT_MAX_HARTS;
+       ++hart_id) {
+    if (interrupt_cpu_initialized[hart_id] != 0) {
+      interrupt_fail_stop();
+    }
+  }
+
+  validate_source(source);
+  if (source_handlers[source] !=
+      (interrupt_source_handler_t)0) {
+    interrupt_fail_stop();
+  }
+
+  source_handlers[source] = handler;
+  riscv_memory_fence();
+}
+
+INTERRUPT_PUBLIC
+int interrupt_dispatch_source(u32 source)
+{
+  interrupt_source_handler_t handler;
+
+  (void)require_current_cpu_initialized();
+  validate_source(source);
+  riscv_memory_fence();
+  handler = source_handlers[source];
+  if (handler == (interrupt_source_handler_t)0) {
+    return 0;
+  }
+
+  handler();
+  return 1;
 }
 
 INTERRUPT_PUBLIC

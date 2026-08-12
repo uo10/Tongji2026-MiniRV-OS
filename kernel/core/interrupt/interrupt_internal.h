@@ -7,8 +7,15 @@
 #define MINIRV_PLIC_SOURCE_VIRTIO 1U
 #define MINIRV_PLIC_SOURCE_UART 10U
 
+typedef void (*interrupt_source_handler_t)(void);
+
 void interrupt_system_init(void);
 void interrupt_cpu_init(void);
+
+void interrupt_register_source_handler(
+    u32 source,
+    interrupt_source_handler_t handler);
+int interrupt_dispatch_source(u32 source);
 
 void interrupt_enable_timer(void);
 void interrupt_disable_timer(void);
