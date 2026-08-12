@@ -25,6 +25,9 @@
 #include "../../user/include/limits.h"
 #include "../../user/include/runtime.h"
 
+_Static_assert(MINIRV_SYS_KILL == 18,
+               "kill syscall ABI number changed");
+
 int main(void)
 {
   return 0;

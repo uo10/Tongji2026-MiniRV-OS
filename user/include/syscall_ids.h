@@ -18,8 +18,8 @@ enum minirv_syscall_id {
   MINIRV_SYS_PIPE = 14,
   MINIRV_SYS_FSTAT = 15,
   MINIRV_SYS_PS = 16,
-  MINIRV_SYS_MEMSTAT = 17
+  MINIRV_SYS_MEMSTAT = 17,
+  MINIRV_SYS_KILL = 18
 };
 
 #endif
-
