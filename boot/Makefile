@@ -114,6 +114,11 @@ FORK_IO_FAILURE_ELF := $(BUILD_DIR)/fork-io-failure.elf
 FORK_TRAP_OOM_ELF := $(BUILD_DIR)/fork-trap-oom.elf
 FORK_NO_CURRENT_ELF := $(BUILD_DIR)/fork-no-current.elf
 FORK_LOCKED_ELF := $(BUILD_DIR)/fork-locked.elf
+EXEC_SMOKE_ELF := $(BUILD_DIR)/exec-smoke.elf
+EXEC_NEGATIVE_ELF := $(BUILD_DIR)/exec-negative.elf
+EXEC_OOM_ELF := $(BUILD_DIR)/exec-oom.elf
+EXEC_NO_CURRENT_ELF := $(BUILD_DIR)/exec-no-current.elf
+EXEC_LOCKED_ELF := $(BUILD_DIR)/exec-locked.elf
 
 IO_OBJECTS := \
 	$(IO_BUILD_DIR)/uart.o \
@@ -169,6 +174,22 @@ FORK_COMMON_OBJECTS := \
 	$(BUILD_DIR)/fork_process_io_double.o \
 	$(BUILD_DIR)/fork_program.o
 
+EXEC_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o $(BUILD_DIR)/memory.o \
+	$(BUILD_DIR)/vm.o $(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/interrupt.o \
+	$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
+	$(BUILD_DIR)/user_trap.o \
+	$(BUILD_DIR)/user_trap_vector.o \
+	$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
+	$(BUILD_DIR)/fork.o $(BUILD_DIR)/exec.o \
+	$(BUILD_DIR)/process_syscalls.o \
+	$(BUILD_DIR)/scheduler.o \
+	$(BUILD_DIR)/scheduler_context.o \
+	$(BUILD_DIR)/fork_process_io_double.o \
+	$(BUILD_DIR)/exec_vfs_double.o \
+	$(BUILD_DIR)/exec_program.o
+
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
 COMMON_FLAGS := $(ARCH_FLAGS) -ffreestanding -fno-common -fno-pie \
@@ -184,7 +205,7 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	test-sleeplock \
 	test-interrupt test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler test-user-trap \
-	test-preemption test-fork io-production
+	test-preemption test-fork test-exec io-production
 
 all: $(PRODUCTION_ELF)
 
@@ -192,7 +213,7 @@ test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-interrupt \
 	test-trap test-syscall test-process \
 	test-process-lifecycle test-scheduler test-user-trap \
-	test-preemption test-fork
+	test-preemption test-fork test-exec
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -345,6 +366,20 @@ test-fork: $(PRODUCTION_ELF) $(FORK_SMOKE_ELF) \
 		-NoCurrentElf "$(FORK_NO_CURRENT_ELF)" \
 		-LockedElf "$(FORK_LOCKED_ELF)"
 
+test-exec: $(PRODUCTION_ELF) $(EXEC_SMOKE_ELF) \
+		$(EXEC_NEGATIVE_ELF) $(EXEC_OOM_ELF) \
+		$(EXEC_NO_CURRENT_ELF) $(EXEC_LOCKED_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/process/tests/run_exec_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(EXEC_SMOKE_ELF)" \
+		-NegativeElf "$(EXEC_NEGATIVE_ELF)" \
+		-OomElf "$(EXEC_OOM_ELF)" \
+		-NoCurrentElf "$(EXEC_NO_CURRENT_ELF)" \
+		-LockedElf "$(EXEC_LOCKED_ELF)"
+
 test-syscall: $(PRODUCTION_ELF) $(SYSCALL_SMOKE_ELF) \
 		$(SYSCALL_NEGATIVE_ELF) $(SYSCALL_UNINITIALIZED_ELF) \
 		$(SYSCALL_NO_CONTEXT_ELF) $(SYSCALL_REENTRANT_ELF)
@@ -435,6 +470,7 @@ $(BUILD_DIR)/entry.o: entry.S include/boot_config.h | $(BUILD_DIR)
 $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/process/exec_internal.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/trap/user_trap_internal.h \
 		../kernel/core/vm/vm_internal.h \
@@ -507,7 +543,8 @@ $(BUILD_DIR)/user_trap.o: ../kernel/core/trap/user_trap.c \
 		../kernel/include/api/core/syscall.h \
 		../kernel/include/api/core/trap.h \
 		../kernel/include/base/constants.h \
-		../kernel/include/base/error.h | $(BUILD_DIR)
+		../kernel/include/base/error.h \
+		../user/include/limits.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/user_trap_vector.o: \
@@ -717,6 +754,31 @@ $(BUILD_DIR)/fork.o: ../kernel/core/process/fork.c \
 		../kernel/include/base/error.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/exec.o: ../kernel/core/process/exec.c \
+		../kernel/core/process/exec_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/core/trap/user_trap_internal.h \
+		../kernel/core/vm/vm_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/syscall.h \
+		../kernel/include/api/core/usercopy.h \
+		../kernel/include/api/io/filesystem.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h \
+		../user/include/limits.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/process_syscalls.o: \
+		../kernel/core/process/process_syscalls.c \
+		../kernel/core/process/exec_internal.h \
+		../kernel/include/api/core/process.h \
+		../kernel/include/api/core/syscall.h \
+		../kernel/include/base/error.h \
+		../user/include/syscall_ids.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
 $(BUILD_DIR)/fork_program.o: \
 		../kernel/core/process/tests/fork_program.S | $(BUILD_DIR)
 	$(CC) $(ASFLAGS) -c $< -o $@
@@ -778,6 +840,64 @@ $(BUILD_DIR)/fork_locked.o: $(FORK_TEST_SOURCE) \
 		$(FORK_TEST_HEADERS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -DMINIRV_FORK_TEST_HARTS=4 \
 		-DMINIRV_FORK_TEST_LOCKED -c $< -o $@
+
+$(BUILD_DIR)/exec_program.o: \
+		../kernel/core/process/tests/exec_program.S | $(BUILD_DIR)
+	$(CC) $(ASFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/exec_vfs_double.o: \
+		../kernel/core/process/tests/exec_vfs_double.c \
+		../kernel/core/process/tests/exec_vfs_double.h \
+		../kernel/include/api/io/filesystem.h \
+		../kernel/include/base/constants.h \
+		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+EXEC_TEST_SOURCE := ../kernel/core/process/tests/exec_smoke.c
+EXEC_TEST_HEADERS := \
+	../kernel/core/process/exec_internal.h \
+	../kernel/core/process/process_internal.h \
+	../kernel/core/process/tests/exec_vfs_double.h \
+	../kernel/core/process/tests/fork_process_io_double.h \
+	../kernel/core/interrupt/interrupt_internal.h \
+	../kernel/core/scheduler/scheduler_internal.h \
+	../kernel/core/sync/sync_internal.h \
+	../kernel/core/trap/user_trap_internal.h \
+	../kernel/core/vm/vm_internal.h \
+	../kernel/include/api/core/memory.h \
+	../kernel/include/api/core/process.h \
+	../kernel/include/api/core/scheduler.h \
+	../kernel/include/api/core/syscall.h \
+	../kernel/include/api/core/trap.h \
+	../kernel/include/api/core/usercopy.h \
+	../kernel/include/api/io/process_io.h \
+	../kernel/include/base/constants.h \
+	../kernel/include/base/error.h
+
+$(BUILD_DIR)/exec_smoke.o: $(EXEC_TEST_SOURCE) \
+		$(EXEC_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_EXEC_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/exec_negative.o: $(EXEC_TEST_SOURCE) \
+		$(EXEC_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_EXEC_TEST_HARTS=4 \
+		-DMINIRV_EXEC_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/exec_oom.o: $(EXEC_TEST_SOURCE) \
+		$(EXEC_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_EXEC_TEST_HARTS=4 \
+		-DMINIRV_EXEC_TEST_OOM -c $< -o $@
+
+$(BUILD_DIR)/exec_no_current.o: $(EXEC_TEST_SOURCE) \
+		$(EXEC_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_EXEC_TEST_HARTS=4 \
+		-DMINIRV_EXEC_TEST_NO_CURRENT -c $< -o $@
+
+$(BUILD_DIR)/exec_locked.o: $(EXEC_TEST_SOURCE) \
+		$(EXEC_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_EXEC_TEST_HARTS=4 \
+		-DMINIRV_EXEC_TEST_LOCKED -c $< -o $@
 
 $(BUILD_DIR)/scheduler.o: ../kernel/core/scheduler/scheduler.c \
 		../kernel/core/scheduler/scheduler_internal.h \
@@ -1388,7 +1508,8 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/user_trap.o \
 		$(BUILD_DIR)/user_trap_vector.o \
 		$(BUILD_DIR)/syscall.o $(BUILD_DIR)/process.o \
-		$(BUILD_DIR)/fork.o \
+		$(BUILD_DIR)/fork.o $(BUILD_DIR)/exec.o \
+		$(BUILD_DIR)/process_syscalls.o \
 		$(BUILD_DIR)/scheduler.o \
 		$(BUILD_DIR)/scheduler_context.o \
 		$(IO_OBJECTS) \
@@ -1403,6 +1524,8 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/user_trap_vector.o \
 		$(BUILD_DIR)/syscall.o \
 		$(BUILD_DIR)/process.o $(BUILD_DIR)/fork.o \
+		$(BUILD_DIR)/exec.o \
+		$(BUILD_DIR)/process_syscalls.o \
 		$(BUILD_DIR)/scheduler.o \
 		$(BUILD_DIR)/scheduler_context.o \
 		$(IO_OBJECTS) -o $@
@@ -2135,3 +2258,33 @@ $(FORK_LOCKED_ELF): $(FORK_COMMON_OBJECTS) \
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(FORK_COMMON_OBJECTS) \
 		$(BUILD_DIR)/fork_locked.o -o $@
+
+$(EXEC_SMOKE_ELF): $(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_smoke.o -o $@
+
+$(EXEC_NEGATIVE_ELF): $(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_negative.o -o $@
+
+$(EXEC_OOM_ELF): $(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_oom.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_oom.o -o $@
+
+$(EXEC_NO_CURRENT_ELF): $(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_no_current.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_no_current.o -o $@
+
+$(EXEC_LOCKED_ELF): $(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_locked.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(EXEC_COMMON_OBJECTS) \
+		$(BUILD_DIR)/exec_locked.o -o $@

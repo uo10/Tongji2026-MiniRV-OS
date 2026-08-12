@@ -1,6 +1,7 @@
 #include "include/boot_config.h"
 #include "../kernel/core/arch/riscv/csr.h"
 #include "../kernel/core/interrupt/interrupt_internal.h"
+#include "../kernel/core/process/exec_internal.h"
 #include "../kernel/core/sync/sync_internal.h"
 #include "../kernel/core/trap/user_trap_internal.h"
 #include "../kernel/core/vm/vm_internal.h"
@@ -29,6 +30,11 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     scheduler_system_init();
     trap_system_init();
     syscall_system_init();
+    if (process_syscalls_register() != 0) {
+      for (;;) {
+        riscv_wait_for_interrupt();
+      }
+    }
     trap_user_system_init();
     riscv_memory_fence();
     boot_address_space_ready = 1;

@@ -274,6 +274,8 @@ Assert-RequiredSymbols $coreDefined @(
   'process_sleep',
   'process_wakeup',
   'process_fork',
+  'process_exec_syscall',
+  'process_syscalls_register',
   'process_exit',
   'process_wait',
   'scheduler_system_init',
