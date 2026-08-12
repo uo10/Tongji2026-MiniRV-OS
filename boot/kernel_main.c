@@ -1,6 +1,7 @@
 #include "include/boot_config.h"
 #include "../kernel/core/arch/riscv/csr.h"
 #include "../kernel/core/interrupt/interrupt_internal.h"
+#include "../kernel/core/klog/klog_internal.h"
 #include "../kernel/core/process/exec_internal.h"
 #include "../kernel/core/sync/sync_internal.h"
 #include "../kernel/core/trap/user_trap_internal.h"
@@ -21,16 +22,6 @@ volatile u8 boot_hart_online[MINIRV_BOOT_MAX_HARTS];
 static volatile u32 boot_address_space_ready;
 
 __attribute__((noreturn))
-static void boot_fail_stop(void)
-{
-  (void)riscv_interrupt_disable();
-
-  for (;;) {
-    riscv_wait_for_interrupt();
-  }
-}
-
-__attribute__((noreturn))
 void kernel_main(u64 hart_id, paddr_t device_tree_address)
 {
   sync_cpu_init();
@@ -38,6 +29,12 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   if (hart_id == 0) {
     boot_primary_device_tree = device_tree_address;
     uart_init_early();
+    klog_system_init(KLOG_LEVEL_INFO);
+    klog_log(
+        KLOG_LEVEL_INFO,
+        "MiniRV-OS boot hart=%llu dtb=%p",
+        (unsigned long long)hart_id,
+        (void *)(vaddr_t)device_tree_address);
     memory_system_init();
     vm_system_init();
     interrupt_system_init();
@@ -46,17 +43,29 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     trap_system_init();
     syscall_system_init();
     if (process_syscalls_register() != MINIRV_OK) {
-      boot_fail_stop();
+      panic("process syscall registration failed");
     }
     trap_user_system_init();
+    klog_log(KLOG_LEVEL_INFO,
+             "A core services initialized");
     console_system_init();
-    if (block_device_system_init() != MINIRV_OK ||
-        buffer_cache_system_init() != MINIRV_OK ||
-        filesystem_init_early() != MINIRV_OK ||
-        file_syscalls_register() != MINIRV_OK) {
-      boot_fail_stop();
+    if (block_device_system_init() != MINIRV_OK) {
+      panic("block device initialization failed");
     }
+    if (buffer_cache_system_init() != MINIRV_OK) {
+      panic("buffer cache initialization failed");
+    }
+    if (filesystem_init_early() != MINIRV_OK) {
+      panic("early filesystem initialization failed");
+    }
+    if (file_syscalls_register() != MINIRV_OK) {
+      panic("file syscall registration failed");
+    }
+    klog_log(KLOG_LEVEL_INFO,
+             "B I/O services initialized");
     process_create_first_user();
+    klog_log(KLOG_LEVEL_INFO,
+             "first user process published");
     riscv_memory_fence();
     boot_address_space_ready = 1;
   } else {

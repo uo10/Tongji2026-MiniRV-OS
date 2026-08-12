@@ -38,6 +38,16 @@ INTERRUPT_SMOKE_ELF := $(BUILD_DIR)/interrupt-smoke.elf
 INTERRUPT_NEGATIVE_ELF := $(BUILD_DIR)/interrupt-negative.elf
 INTERRUPT_INVALID_SOURCE_ELF := \
 	$(BUILD_DIR)/interrupt-invalid-source.elf
+KLOG_SMOKE_ELF := $(BUILD_DIR)/klog-smoke.elf
+KLOG_NEGATIVE_ELF := $(BUILD_DIR)/klog-negative.elf
+KLOG_DUPLICATE_INIT_ELF := \
+	$(BUILD_DIR)/klog-duplicate-init.elf
+KLOG_INVALID_LEVEL_ELF := \
+	$(BUILD_DIR)/klog-invalid-level.elf
+KLOG_UNINITIALIZED_ELF := \
+	$(BUILD_DIR)/klog-uninitialized.elf
+KLOG_PANIC_LOCKED_ELF := \
+	$(BUILD_DIR)/klog-panic-locked.elf
 TRAP_SMOKE_ELF := $(BUILD_DIR)/trap-smoke.elf
 TRAP_NEGATIVE_ELF := $(BUILD_DIR)/trap-negative.elf
 TRAP_ILLEGAL_INSTRUCTION_ELF := \
@@ -249,6 +259,12 @@ PROCESS_KILL_COMMON_OBJECTS := \
 	$(BUILD_DIR)/exec_program.o \
 	$(BUILD_DIR)/process_kill_program.o
 
+KLOG_COMMON_OBJECTS := \
+	$(BUILD_DIR)/entry.o \
+	$(BUILD_DIR)/spinlock.o \
+	$(BUILD_DIR)/klog.o \
+	$(IO_BUILD_DIR)/uart.o
+
 ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 	-mcmodel=medany -mno-relax
 COMMON_FLAGS := $(ARCH_FLAGS) -ffreestanding -fno-common -fno-pie \
@@ -262,7 +278,7 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 
 .PHONY: all test test-boot test-memory test-vm test-vm-clone test-sync \
 	test-sleeplock \
-	test-interrupt test-trap test-syscall test-process \
+	test-interrupt test-klog test-trap test-syscall test-process \
 	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
 	test-preemption test-fork test-exec test-first-user io-production
@@ -270,7 +286,7 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 all: $(PRODUCTION_ELF)
 
 test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
-	test-interrupt \
+	test-interrupt test-klog \
 	test-trap test-syscall test-process \
 	test-process-lifecycle test-process-reaper test-process-kill \
 	test-scheduler test-user-trap \
@@ -359,6 +375,22 @@ test-interrupt: $(PRODUCTION_ELF) $(INTERRUPT_SMOKE_ELF) \
 		-SmokeElf "$(INTERRUPT_SMOKE_ELF)" \
 		-NegativeElf "$(INTERRUPT_NEGATIVE_ELF)" \
 		-InvalidSourceElf "$(INTERRUPT_INVALID_SOURCE_ELF)"
+
+test-klog: $(PRODUCTION_ELF) $(KLOG_SMOKE_ELF) \
+		$(KLOG_NEGATIVE_ELF) $(KLOG_DUPLICATE_INIT_ELF) \
+		$(KLOG_INVALID_LEVEL_ELF) $(KLOG_UNINITIALIZED_ELF) \
+		$(KLOG_PANIC_LOCKED_ELF)
+	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
+		-File ../kernel/core/klog/tests/run_klog_tests.ps1 \
+		-Nm "$(NM)" \
+		-Qemu "$(QEMU)" \
+		-ProductionElf "$(PRODUCTION_ELF)" \
+		-SmokeElf "$(KLOG_SMOKE_ELF)" \
+		-NegativeElf "$(KLOG_NEGATIVE_ELF)" \
+		-DuplicateInitElf "$(KLOG_DUPLICATE_INIT_ELF)" \
+		-InvalidLevelElf "$(KLOG_INVALID_LEVEL_ELF)" \
+		-UninitializedElf "$(KLOG_UNINITIALIZED_ELF)" \
+		-PanicLockedElf "$(KLOG_PANIC_LOCKED_ELF)"
 
 test-trap: $(PRODUCTION_ELF) $(TRAP_SMOKE_ELF) \
 		$(TRAP_NEGATIVE_ELF) $(TRAP_ILLEGAL_INSTRUCTION_ELF)
@@ -582,6 +614,7 @@ $(BUILD_DIR)/entry.o: entry.S include/boot_config.h | $(BUILD_DIR)
 $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/klog/klog_internal.h \
 		../kernel/core/process/exec_internal.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/trap/user_trap_internal.h \
@@ -596,6 +629,54 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/include/api/io/storage.h \
 		../kernel/include/base/error.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/klog.o: ../kernel/core/klog/klog.c \
+		../kernel/core/klog/klog_internal.h \
+		../kernel/core/arch/riscv/csr.h \
+		../kernel/core/sync/sync_internal.h \
+		../kernel/include/api/core/sync.h \
+		../kernel/include/api/io/console.h \
+		../kernel/include/base/types.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+KLOG_TEST_SOURCE := ../kernel/core/klog/tests/klog_smoke.c
+KLOG_TEST_HEADERS := \
+	../kernel/core/klog/klog_internal.h \
+	../kernel/core/arch/riscv/csr.h \
+	../kernel/core/sync/sync_internal.h \
+	../kernel/include/api/core/sync.h \
+	../kernel/include/api/io/console.h \
+	../kernel/include/base/types.h
+
+$(BUILD_DIR)/klog_smoke.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-c $< -o $@
+
+$(BUILD_DIR)/klog_negative.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-DMINIRV_KLOG_TEST_FORCE_FAILURE -c $< -o $@
+
+$(BUILD_DIR)/klog_duplicate_init.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-DMINIRV_KLOG_TEST_DUPLICATE_INIT -c $< -o $@
+
+$(BUILD_DIR)/klog_invalid_level.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-DMINIRV_KLOG_TEST_INVALID_LEVEL -c $< -o $@
+
+$(BUILD_DIR)/klog_uninitialized.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-DMINIRV_KLOG_TEST_UNINITIALIZED -c $< -o $@
+
+$(BUILD_DIR)/klog_panic_locked.o: $(KLOG_TEST_SOURCE) \
+		$(KLOG_TEST_HEADERS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -DMINIRV_KLOG_TEST_HARTS=4 \
+		-DMINIRV_KLOG_TEST_PANIC_LOCKED -c $< -o $@
 
 $(BUILD_DIR)/memory.o: ../kernel/core/memory/memory.c \
 		../kernel/core/memory/memory_internal.h \
@@ -1801,6 +1882,7 @@ $(BUILD_DIR)/scheduler_returned_entry.o: \
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/klog.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o $(BUILD_DIR)/trap.o \
 		$(BUILD_DIR)/user_trap.o \
@@ -1817,6 +1899,7 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
+		$(BUILD_DIR)/klog.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/kernel_trap_vector.o \
 		$(BUILD_DIR)/trap.o $(BUILD_DIR)/user_trap.o \
@@ -2060,6 +2143,42 @@ $(INTERRUPT_INVALID_SOURCE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/interrupt.o \
 		$(BUILD_DIR)/interrupt_test_vector.o \
 		$(BUILD_DIR)/interrupt_invalid_source.o -o $@
+
+$(KLOG_SMOKE_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_smoke.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_smoke.o -o $@
+
+$(KLOG_NEGATIVE_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_negative.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_negative.o -o $@
+
+$(KLOG_DUPLICATE_INIT_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_duplicate_init.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_duplicate_init.o -o $@
+
+$(KLOG_INVALID_LEVEL_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_invalid_level.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_invalid_level.o -o $@
+
+$(KLOG_UNINITIALIZED_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_uninitialized.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_uninitialized.o -o $@
+
+$(KLOG_PANIC_LOCKED_ELF): $(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_panic_locked.o linker.ld
+	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
+		$(KLOG_COMMON_OBJECTS) \
+		$(BUILD_DIR)/klog_panic_locked.o -o $@
 
 $(TRAP_SMOKE_ELF): $(BUILD_DIR)/entry.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/interrupt.o \

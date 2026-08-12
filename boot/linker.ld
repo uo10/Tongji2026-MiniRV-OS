@@ -25,6 +25,7 @@ SECTIONS
     KEEP(*(.text.vm.public))
     KEEP(*(.text.sync.public))
     KEEP(*(.text.interrupt.public))
+    KEEP(*(.text.klog.public))
     KEEP(*(.text.trap.public))
     KEEP(*(.text.trap.user.public))
     KEEP(*(.text.trap.vector))
