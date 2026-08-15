@@ -1,9 +1,28 @@
 HOST_CC ?= cc
-TOOLCHAIN_PREFIX ?= riscv-none-elf-
+TOOLCHAIN_PREFIX ?= riscv64-unknown-elf-
 RISCV_CC ?= $(TOOLCHAIN_PREFIX)gcc
 RISCV_NM ?= $(TOOLCHAIN_PREFIX)nm
 QEMU ?= qemu-system-riscv64
 PYTHON ?= python3
+KERNEL_ELF ?= boot/build/minirv-boot.elf
+FS_IMAGE ?= fs.img
+CPUS ?= 1
+MEMORY ?= 128M
+SYSTEM_TEST_TIMEOUT ?= 20
+REGRESSION_ROUND ?= manual
+
+ifneq ($(strip $(WSL_DISTRO_NAME)),)
+WSL_CORE_TOOL_DIR := $(shell wslpath -m "$(CURDIR)/boot/tests/wsl-tools")
+CORE_TEST_POWERSHELL ?= bash $(CURDIR)/boot/tests/wsl-tools/run-windows-powershell.sh
+CORE_TEST_NM ?= $(WSL_CORE_TOOL_DIR)/riscv64-unknown-elf-nm.cmd
+CORE_TEST_READELF ?= $(WSL_CORE_TOOL_DIR)/riscv64-unknown-elf-readelf.cmd
+CORE_TEST_QEMU ?= C:/Windows/System32/wsl.exe
+else
+CORE_TEST_POWERSHELL ?= powershell.exe
+CORE_TEST_NM ?= $(RISCV_NM)
+CORE_TEST_READELF ?= $(TOOLCHAIN_PREFIX)readelf
+CORE_TEST_QEMU ?= $(QEMU)
+endif
 
 # ============================================================
 # MiniRV-OS 顶层 Makefile（A/B 共同维护）
@@ -25,35 +44,48 @@ check-contracts:
 	$(HOST_CC) $(CFLAGS_CONTRACTS) tests/contracts/header_compile_test.c
 
 check-integration: check-contracts kernel
-	powershell.exe -NoProfile -ExecutionPolicy Bypass \
-		-File tests/contracts/run_runtime_integration_checks.ps1 \
-		-Nm "$(RISCV_NM)" \
-		-CoreElf "boot/build/minirv-boot.elf" \
-		-IoObjectDirectory "build/io"
+	$(PYTHON) tests/contracts/run_runtime_integration_checks.py \
+		--nm "$(RISCV_NM)" \
+		--core-elf "$(KERNEL_ELF)" \
+		--io-object-directory "build/io"
 
 # ---- A/B 内核组件构建 ----
 
 .PHONY: kernel kernel-core kernel-io
-kernel: kernel-core kernel-io
-	@echo "=== A/B kernel component build passed ==="
+kernel: kernel-core
+	@echo "=== A/B production kernel built: $(KERNEL_ELF) ==="
 
-kernel-core:
+kernel-core: kernel-io
 	$(MAKE) -C boot all TOOLCHAIN_PREFIX="$(TOOLCHAIN_PREFIX)" \
-		CC="$(RISCV_CC)"
+		PRODUCTION_ELF="$(abspath $(KERNEL_ELF))" \
+		IO_BUILD_DIR="$(abspath build/io)"
 
 kernel-io:
 	$(MAKE) -C kernel/io all RISCV_CC="$(RISCV_CC)"
 
 # ---- 正常 QEMU 运行 ----
 
-.PHONY: qemu
-qemu:
-	@echo "full A/B QEMU boot is not available until fork/exec integration"
-	@exit 2
+.PHONY: qemu test-system-integration
+qemu: kernel fs-image
+	$(MAKE) -C boot qemu TOOLCHAIN_PREFIX="$(TOOLCHAIN_PREFIX)" \
+		QEMU="$(QEMU)" \
+		PRODUCTION_ELF="$(abspath $(KERNEL_ELF))" \
+		FS_IMAGE="$(abspath $(FS_IMAGE))" \
+		CPUS="$(CPUS)" MEMORY="$(MEMORY)"
+
+test-system-integration: kernel fs-image
+	$(MAKE) -C boot test-system-integration \
+		TOOLCHAIN_PREFIX="$(TOOLCHAIN_PREFIX)" \
+		QEMU="$(QEMU)" PYTHON="$(PYTHON)" \
+		PRODUCTION_ELF="$(abspath $(KERNEL_ELF))" \
+		FS_IMAGE="$(abspath $(FS_IMAGE))" \
+		CPUS="$(CPUS)" MEMORY="$(MEMORY)" \
+		SYSTEM_TEST_TIMEOUT="$(SYSTEM_TEST_TIMEOUT)" \
+		REGRESSION_ROUND="$(REGRESSION_ROUND)"
 
 # ---- 用户运行时与程序 ----
 
-.PHONY: user test-user-runtime test-user-shell-parser test-user-artifacts
+.PHONY: user test-user-runtime test-user-syscall test-user-ls test-user-shell-parser test-user-artifacts
 
 user:
 	$(MAKE) -C user programs RISCV_PREFIX="$(TOOLCHAIN_PREFIX)"
@@ -61,12 +93,18 @@ user:
 test-user-runtime:
 	$(MAKE) -C tests/host user-runtime CC="$(HOST_CC)"
 
+test-user-syscall:
+	$(MAKE) -C tests/host user-syscall CC="$(HOST_CC)"
+
+test-user-ls:
+	$(MAKE) -C tests/host user-ls CC="$(HOST_CC)"
+
 test-user-shell-parser:
 	$(MAKE) -C tests/host user-shell-parser CC="$(HOST_CC)"
 
 test-user-artifacts: fs-image
 	$(PYTHON) tests/acceptance/verify_user_artifacts.py \
-		--image fs.img --user-dir build/user \
+		--image "$(FS_IMAGE)" --user-dir build/user \
 		--tool-prefix "$(TOOLCHAIN_PREFIX)"
 
 # ---- Host 单元测试（转发到 tests/host/） ----
@@ -130,9 +168,12 @@ test: test-all
 
 test-core:
 	$(MAKE) -C boot test TOOLCHAIN_PREFIX="$(TOOLCHAIN_PREFIX)" \
-		CC="$(RISCV_CC)" QEMU="$(QEMU)"
+		CC="$(RISCV_CC)" NM="$(CORE_TEST_NM)" \
+		READELF="$(CORE_TEST_READELF)" QEMU="$(CORE_TEST_QEMU)" \
+		POWERSHELL="$(CORE_TEST_POWERSHELL)"
 
-test-b: test-io test-user-runtime test-user-shell-parser test-mkfs \
+test-b: test-io test-user-runtime test-user-syscall test-user-ls \
+		test-user-shell-parser test-mkfs \
 		test-user-artifacts test-fs
 	@echo "=== B device, filesystem, and user regressions passed ==="
 
@@ -177,17 +218,19 @@ USER_FS_FILES := \
 	/echo=../build/user/echo.elf \
 	/cat=../build/user/cat.elf \
 	/mkdir=../build/user/mkdir.elf \
-	/rm=../build/user/rm.elf
+	/rm=../build/user/rm.elf \
+	/ls=../build/user/ls.elf
 
 mkfs:
 	$(MAKE) -C mkfs all HOST_CC="$(HOST_CC)"
 
 fs-image: user
-	$(MAKE) -C mkfs fs-image FS_FILES="$(USER_FS_FILES)"
+	$(MAKE) -C mkfs fs-image FS_IMAGE="$(abspath $(FS_IMAGE))" \
+		FS_FILES="$(USER_FS_FILES)"
 
 # 文件系统底层测试使用无预装程序的确定性空镜像。
 fs-image-empty:
-	$(MAKE) -C mkfs fs-image FS_FILES=
+	$(MAKE) -C mkfs fs-image FS_IMAGE="$(abspath $(FS_IMAGE))" FS_FILES=
 
 test-mkfs: mkfs
 	$(MAKE) -C tests/host mkfs CC="$(HOST_CC)"

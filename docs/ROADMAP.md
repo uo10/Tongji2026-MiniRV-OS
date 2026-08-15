@@ -1,53 +1,32 @@
 # 路线图
 
-## 已完成：公共准备
+## 已完成：公共契约和 A/B 基础
 
-- `main` 保存最小仓库基线。
-- `chore/shared-kernel-contracts` 建立 A/B 目录边界、公共接口和契约检查。
-- 公共接口变更继续使用 `chore/shared-interface-*` 分支并由双方评审。
+- 公共类型、错误码、A→B 与 B→A API、用户 ABI 和边界检查。
+- A：RISC-V 启动、内存、Sv39、同步、中断、内核/User Trap、syscall、进程、
+  多核调度与抢占。
+- B：UART、Console、VirtIO、Buffer Cache、inode/目录/路径/文件、管道、
+  进程 I/O、用户运行时、Shell、用户程序和 mkfs。
 
-## 已完成：A 核心基础
+## 已完成：Week 4 A/B 运行时集成
 
-- `feat/a-boot`：RISC-V 启动、BSS、M→S 和多 hart。
-- `feat/a-memory`、`feat/a-vm`：物理页、Sv39、用户复制和地址空间。
-- `feat/a-sync`、`feat/a-sleeplock`：自旋锁、中断嵌套和睡眠锁。
-- `feat/a-interrupt`、`feat/a-trap`、`feat/a-user-trap`：时钟、PLIC、内核与用户 Trap。
-- `feat/a-syscall-core`：系统调用注册、参数获取和分发。
-- `feat/a-process`、`feat/a-process-lifecycle`：PCB、sleep/wakeup、exit/wait 和回收。
-- `feat/a-scheduler`、`feat/a-preemption`：多核调度、迁移和用户态时钟抢占。
-- `feat/a-vm-clone`：用户地址空间深复制和失败回滚。
+- 统一生产构建：`make kernel` 与 `make fs-image`。
+- 真实启动链：`kernel_main → PID 1 → exec("/init") → fork → exec("/sh")`。
+- `ecall → User Trap → syscall_dispatch → a0 → sepc + 4 → sret`。
+- `fork/exec/exit/wait`，fd/cwd 继承，管道、`dup` 共享偏移和资源回收。
+- UART 中断、Console 唤醒和 Shell 阻塞读取。
+- 文件系统目录枚举 ABI 与 `/ls`；外部命令、重定向和管道闭环。
+- 单核与四核生产整机测试、100 次连续命令和同镜像重启持久化。
+- 2026-08-15 连续三轮完整回归通过。
 
-## 已完成：B 设备、文件系统与用户态
+当前候选冻结点为 `chore/shared-interface-directory-enumeration` 工作树；只有人工
+确认后才能提交、打标签或形成 `week4-baseline`。
 
-- UART、Console、VirtIO 块设备和 Buffer Cache。
-- Superblock、Bitmap、inode、目录、路径、文件对象、管道和命名空间。
-- 进程 I/O 上下文和 11 个文件类系统调用。
-- freestanding 用户运行时、`init`、Shell、基础命令和 mkfs 镜像打包。
-- B 的 Host/QEMU/持久化验收基线为
-  `chore/shared-interface-week2-acceptance`。
+## 后续工作（不属于 Week 4 冻结条件）
 
-## 当前：A/B 运行时集成
+- VirtIO 中断驱动请求的进一步完善。
+- 文件系统日志、断电一致性与崩溃恢复。
+- 更完整的资源可观测性与长期压力测试。
+- Web/Host Bridge 展示层。
 
-- 分支：`chore/shared-interface-a-b-runtime-integration`。
-- 保留双方独立历史并统一公共契约、RISC-V ABI、构建入口和测试入口。
-- `make kernel` 构建 A 核心 ELF 与 B 全部生产对象。
-- `make check-integration` 验证符号闭包、接口所有权和私有 include 边界。
-- 本阶段不实现 `fork`、`exec` 或首进程，不把 B 测试桩带入生产构建。
-
-## A 下一阶段
-
-1. `feat/a-fork`：接入 `process_io` 生命周期并实现父子返回语义。
-2. `feat/a-exec`：ELF64 校验、段加载、用户栈和地址空间原子替换。
-3. `feat/a-first-user`：创建 `/init`，注册进程类系统调用并完成启动编排。
-4. `feat/a-klog`：通过 B 的 UART 实现 panic、格式化日志和日志级别。
-5. `feat/a-system-integration`：真实 `make qemu` 与 Shell 端到端验收。
-
-## 尚未完成
-
-- `fork` 与非空 `process_io` 的 create/clone/destroy 生命周期。
-- ELF `exec`、首个用户进程和 `/init → /sh` 正式运行链路。
-- 进程类系统调用注册、孤儿托管和系统回收者。
-- 内核日志以及完整启动错误处理。
-- VirtIO 中断驱动请求、文件系统日志和崩溃恢复。
-- 完整 QEMU Shell、命令泄漏、重启持久化的真实内核验收。
-- 前端和 Host Bridge。
+不得为后续测试临时加入生产版 `sysinfo`、固定输出或测试桩。

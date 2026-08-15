@@ -2,12 +2,14 @@
 #include <string.h>
 
 int   mock_usercopy_mode    = 0;
+int   mock_copy_to_user_mode = 0;
 u8    mock_usercopy_buffer[256];
 usize mock_usercopy_written  = 0;
 
 void mock_usercopy_reset(void)
 {
     mock_usercopy_mode    = 0;
+    mock_copy_to_user_mode = 0;
     mock_usercopy_written = 0;
     memset(mock_usercopy_buffer, 0, sizeof(mock_usercopy_buffer));
 }
@@ -41,6 +43,9 @@ i32 copy_to_user(struct address_space *space,
     (void)space;
     if (mock_usercopy_mode < 0) {
         return mock_usercopy_mode;
+    }
+    if (mock_copy_to_user_mode < 0) {
+        return mock_copy_to_user_mode;
     }
 
     if (user_destination != 0) {

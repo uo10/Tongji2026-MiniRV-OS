@@ -19,6 +19,7 @@ struct address_space {
  */
 
 extern int   mock_usercopy_mode;
+extern int   mock_copy_to_user_mode;
 extern u8    mock_usercopy_buffer[256];
 extern usize mock_usercopy_written;
 

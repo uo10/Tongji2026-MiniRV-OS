@@ -172,6 +172,21 @@ static i32 directory_entry_validate(
     return directory_disk_name_validate(entry->name);
 }
 
+static usize directory_disk_name_length(
+    const char name[MINIRV_FS_NAME_MAX])
+{
+    usize length;
+
+    for (length = 0U; length < MINIRV_FS_NAME_MAX; length++)
+    {
+        if (name[length] == '\0')
+        {
+            break;
+        }
+    }
+    return length;
+}
+
 static i32 directory_read_entry(
     struct minirv_inode *directory,
     u64 offset,
@@ -265,6 +280,72 @@ i32 directory_lookup(
 
     inode_unlock(directory);
     return MINIRV_ENOENT;
+}
+
+i32 directory_enumerate(
+    struct minirv_inode *directory,
+    u32 visible_index,
+    struct directory_entry_info *result)
+{
+    struct minirv_dir_entry entry;
+    usize name_length;
+    usize index;
+    u64 offset;
+    u32 current_index;
+    i32 status;
+
+    if (result == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    status = inode_lock(directory);
+    if (status < 0)
+    {
+        return status;
+    }
+    status = directory_validate_locked(directory);
+    if (status < 0)
+    {
+        inode_unlock(directory);
+        return status;
+    }
+
+    current_index = 0U;
+    for (offset = 0U; offset < (u64)directory->size; offset += sizeof(entry))
+    {
+        status = directory_read_entry(directory, offset, &entry);
+        if (status < 0)
+        {
+            inode_unlock(directory);
+            return status;
+        }
+        if (entry.inode_number == 0U)
+        {
+            continue;
+        }
+        name_length = directory_disk_name_length(entry.name);
+        if (directory_name_is_special(entry.name, name_length) != 0)
+        {
+            continue;
+        }
+        if (current_index != visible_index)
+        {
+            current_index++;
+            continue;
+        }
+
+        result->inode_number = entry.inode_number;
+        result->name_length = name_length;
+        for (index = 0U; index < MINIRV_FS_NAME_MAX; index++)
+        {
+            result->name[index] = entry.name[index];
+        }
+        inode_unlock(directory);
+        return 1;
+    }
+
+    inode_unlock(directory);
+    return 0;
 }
 
 i32 directory_insert(

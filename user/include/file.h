@@ -34,4 +34,21 @@ _Static_assert(
     sizeof(struct minirv_file_stat) == 32,
     "minirv_file_stat must be 32 bytes");
 
+/*
+ * readdir 的固定用户 ABI。该名字容量独立于磁盘目录项布局；
+ * name_length 不包含末尾 NUL，未使用字节必须由内核写为 0。
+ */
+#define MINIRV_DIRECTORY_ENTRY_NAME_CAPACITY 32U
+
+struct minirv_directory_entry
+{
+    unsigned int type;
+    unsigned int name_length;
+    char name[MINIRV_DIRECTORY_ENTRY_NAME_CAPACITY];
+};
+
+_Static_assert(
+    sizeof(struct minirv_directory_entry) == 40,
+    "minirv_directory_entry must be 40 bytes");
+
 #endif

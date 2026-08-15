@@ -24,7 +24,7 @@ LIB_OBJECTS := $(BUILD_DIR)/syscall_asm.o \
 	$(BUILD_DIR)/io.o
 LIBRARY := $(BUILD_DIR)/libminirv.a
 RUNTIME_TEST := $(BUILD_DIR)/runtime-link-test.elf
-PROGRAM_NAMES := init sh echo cat mkdir rm
+PROGRAM_NAMES := init sh echo cat mkdir rm ls
 PROGRAM_ELFS := $(addprefix $(BUILD_DIR)/,$(addsuffix .elf,$(PROGRAM_NAMES)))
 
 .PHONY: all runtime programs check clean
@@ -49,7 +49,8 @@ $(BUILD_DIR)/start.o: lib/start.S | $(BUILD_DIR)
 $(BUILD_DIR)/syscall_asm.o: lib/syscall.S | $(BUILD_DIR)
 	$(CC) $(ASFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/%.o: lib/%.c include/runtime.h include/file.h | $(BUILD_DIR)
+$(BUILD_DIR)/%.o: lib/%.c include/runtime.h include/file.h \
+		include/syscall_ids.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(LIBRARY): $(LIB_OBJECTS)
@@ -71,7 +72,7 @@ $(BUILD_DIR)/sh.o: programs/sh.c programs/shell_parse.h \
 		include/runtime.h include/limits.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
-$(BUILD_DIR)/%.o: programs/%.c include/runtime.h | $(BUILD_DIR)
+$(BUILD_DIR)/%.o: programs/%.c include/runtime.h include/file.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/sh.elf: $(START_OBJECT) $(BUILD_DIR)/sh.o \

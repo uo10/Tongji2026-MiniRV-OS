@@ -4,6 +4,7 @@
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
 #include "../../../user/include/file.h"
+#include "../buffer_cache/buffer_cache_internal.h"
 #include "directory_internal.h"
 #include "file_internal.h"
 #include "fs_format.h"
@@ -37,6 +38,33 @@ static i32 namespace_inode_type(
     *type = inode->type;
     inode_unlock(inode);
     return MINIRV_OK;
+}
+
+static u32 namespace_user_file_type(u16 type)
+{
+    switch (type)
+    {
+        case MINIRV_INODE_DIRECTORY:
+            return MINIRV_USER_FILE_DIRECTORY;
+        case MINIRV_INODE_FILE:
+            return MINIRV_USER_FILE_REGULAR;
+        case MINIRV_INODE_DEVICE:
+            return MINIRV_USER_FILE_DEVICE;
+        default:
+            return MINIRV_USER_FILE_UNKNOWN;
+    }
+}
+
+static void namespace_zero(void *destination, usize length)
+{
+    u8 *bytes;
+    usize index;
+
+    bytes = (u8 *)destination;
+    for (index = 0U; index < length; index++)
+    {
+        bytes[index] = 0U;
+    }
 }
 
 static i32 namespace_set_link_count(
@@ -405,9 +433,10 @@ i32 namespace_mkdir(
 
     (void)inode_put(directory);
     (void)inode_put(parent);
+    status = buffer_cache_flush();
     sleeplock_release(&namespace_lock);
     (void)trailing_slash;
-    return MINIRV_OK;
+    return status;
 }
 
 i32 namespace_unlink(
@@ -535,6 +564,10 @@ i32 namespace_unlink(
 
     (void)inode_put(removed);
     (void)inode_put(parent);
+    if (status == MINIRV_OK)
+    {
+        status = buffer_cache_flush();
+    }
     sleeplock_release(&namespace_lock);
     return status;
 }
@@ -574,6 +607,68 @@ i32 namespace_resolve_directory(
         *result = inode;
     }
     return status;
+}
+
+i32 namespace_readdir(
+    struct minirv_inode *cwd,
+    const char *path,
+    usize path_length,
+    u32 visible_index,
+    struct minirv_directory_entry *result)
+{
+    struct directory_entry_info info;
+    struct minirv_inode *directory;
+    struct minirv_inode *target;
+    usize index;
+    u16 type;
+    i32 status;
+
+    if (result == 0 || namespace_initialized == 0)
+    {
+        return result == 0 ? MINIRV_EINVAL : MINIRV_EAGAIN;
+    }
+
+    sleeplock_acquire(&namespace_lock);
+    status = path_resolve(cwd, path, path_length, &directory);
+    if (status < 0)
+    {
+        sleeplock_release(&namespace_lock);
+        return status;
+    }
+    status = directory_enumerate(directory, visible_index, &info);
+    (void)inode_put(directory);
+    if (status <= 0)
+    {
+        sleeplock_release(&namespace_lock);
+        return status;
+    }
+
+    status = inode_get(info.inode_number, &target);
+    if (status == MINIRV_OK)
+    {
+        status = namespace_inode_type(target, &type);
+        (void)inode_put(target);
+    }
+    if (status < 0)
+    {
+        sleeplock_release(&namespace_lock);
+        return status;
+    }
+    if (info.name_length >= MINIRV_DIRECTORY_ENTRY_NAME_CAPACITY)
+    {
+        sleeplock_release(&namespace_lock);
+        return MINIRV_ENAMETOOLONG;
+    }
+
+    namespace_zero(result, sizeof(*result));
+    result->type = namespace_user_file_type(type);
+    result->name_length = (u32)info.name_length;
+    for (index = 0U; index < info.name_length; index++)
+    {
+        result->name[index] = info.name[index];
+    }
+    sleeplock_release(&namespace_lock);
+    return 1;
 }
 
 i32 vfs_open_kernel(

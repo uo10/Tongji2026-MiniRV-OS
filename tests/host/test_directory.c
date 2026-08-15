@@ -203,6 +203,43 @@ static void test_initialize_and_empty(void)
     ASSERT_EQ(MINIRV_OK, inode_put(root));
 }
 
+static void test_enumeration(void)
+{
+    struct directory_entry_info info;
+    struct minirv_inode *root;
+    struct minirv_inode *file;
+    struct minirv_inode *child;
+
+    TEST("enumeration skips dot entries and reports visible entries");
+    prepare_filesystem();
+    get_root(&root);
+    allocate_inode(MINIRV_INODE_FILE, &file);
+    allocate_inode(MINIRV_INODE_DIRECTORY, &child);
+    ASSERT_EQ(0, directory_enumerate(root, 0U, &info));
+    ASSERT_EQ(MINIRV_OK, directory_insert(root, "alpha", 5U, file));
+    ASSERT_EQ(MINIRV_OK, directory_initialize(child, root));
+    ASSERT_EQ(MINIRV_OK, directory_insert(root, "empty", 5U, child));
+
+    memset(&info, 0, sizeof(info));
+    ASSERT_EQ(1, directory_enumerate(root, 0U, &info));
+    ASSERT_EQ(file->number, info.inode_number);
+    ASSERT_EQ(5, info.name_length);
+    ASSERT_MEM_EQ("alpha", info.name, 5U);
+    memset(&info, 0, sizeof(info));
+    ASSERT_EQ(1, directory_enumerate(root, 1U, &info));
+    ASSERT_EQ(child->number, info.inode_number);
+    ASSERT_EQ(5, info.name_length);
+    ASSERT_MEM_EQ("empty", info.name, 5U);
+    ASSERT_EQ(0, directory_enumerate(root, 2U, &info));
+    ASSERT_EQ(0, directory_enumerate(child, 0U, &info));
+    ASSERT_EQ(MINIRV_ENOTDIR, directory_enumerate(file, 0U, &info));
+    ASSERT_EQ(MINIRV_EINVAL, directory_enumerate(root, 0U, 0));
+
+    ASSERT_EQ(MINIRV_OK, inode_put(child));
+    ASSERT_EQ(MINIRV_OK, inode_put(file));
+    ASSERT_EQ(MINIRV_OK, inode_put(root));
+}
+
 static void test_insert_remove_and_hole_reuse(void)
 {
     static const char maximum_name[MINIRV_FS_NAME_MAX] = {
@@ -463,6 +500,7 @@ int main(void)
 
     test_root_lookup();
     test_initialize_and_empty();
+    test_enumeration();
     test_insert_remove_and_hole_reuse();
     test_invalid_operations();
     test_growth_into_indirect_block();

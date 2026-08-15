@@ -35,16 +35,33 @@ static i32 file_syscall_current(
 static i32 file_syscall_path(char path[MINIRV_MAX_PATH_LENGTH],
                              usize *length)
 {
+    struct address_space *space;
+    vaddr_t user_path;
     usize index;
     i32 status;
 
-    status = syscall_get_string(0, path, MINIRV_MAX_PATH_LENGTH);
+    status = syscall_get_address(0, &user_path);
     if (status < 0)
     {
         return status;
     }
+    space = process_current_address_space();
+    if (space == 0)
+    {
+        return MINIRV_EFAULT;
+    }
     for (index = 0U; index < MINIRV_MAX_PATH_LENGTH; index++)
     {
+        if (user_path + index < user_path)
+        {
+            return MINIRV_EFAULT;
+        }
+        status = copy_from_user(
+            space, &path[index], user_path + index, 1U);
+        if (status < 0)
+        {
+            return status;
+        }
         if (path[index] == '\0')
         {
             if (index == 0U)
@@ -531,6 +548,58 @@ static i64 file_syscall_fstat(void)
         space, user_status, &file_status, sizeof(file_status));
 }
 
+static i64 file_syscall_readdir(void)
+{
+    char path[MINIRV_MAX_PATH_LENGTH];
+    struct minirv_directory_entry entry;
+    struct process_io *io;
+    struct address_space *space;
+    struct minirv_inode *cwd;
+    vaddr_t user_entry;
+    usize path_length;
+    i32 signed_index;
+    i32 status;
+
+    status = file_syscall_path(path, &path_length);
+    if (status < 0)
+    {
+        return status;
+    }
+    status = syscall_get_i32(1, &signed_index);
+    if (status < 0)
+    {
+        return status;
+    }
+    if (signed_index < 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    status = syscall_get_address(2, &user_entry);
+    if (status < 0)
+    {
+        return status;
+    }
+    status = file_syscall_current(&io, &space);
+    if (status < 0)
+    {
+        return status;
+    }
+    status = process_io_acquire_cwd(io, &cwd);
+    if (status < 0)
+    {
+        return status;
+    }
+    status = namespace_readdir(
+        cwd, path, path_length, (u32)signed_index, &entry);
+    (void)inode_put(cwd);
+    if (status <= 0)
+    {
+        return status;
+    }
+    status = copy_to_user(space, user_entry, &entry, sizeof(entry));
+    return status < 0 ? status : 1;
+}
+
 struct file_syscall_registration
 {
     u32 identifier;
@@ -550,7 +619,8 @@ i32 file_syscalls_register(void)
         {MINIRV_SYS_CHDIR, file_syscall_chdir},
         {MINIRV_SYS_DUP, file_syscall_dup},
         {MINIRV_SYS_PIPE, file_syscall_pipe},
-        {MINIRV_SYS_FSTAT, file_syscall_fstat}
+        {MINIRV_SYS_FSTAT, file_syscall_fstat},
+        {MINIRV_SYS_READDIR, file_syscall_readdir}
     };
     usize index;
     i32 status;

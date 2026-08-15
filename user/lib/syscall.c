@@ -104,3 +104,12 @@ int minirv_fstat(
     return (int)minirv_call3(
         MINIRV_SYS_FSTAT, descriptor, (long)status, 0);
 }
+
+int minirv_readdir(
+    const char *path,
+    unsigned int index,
+    struct minirv_directory_entry *entry)
+{
+    return (int)minirv_call3(
+        MINIRV_SYS_READDIR, (long)path, (long)index, (long)entry);
+}

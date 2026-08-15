@@ -30,6 +30,10 @@ int minirv_pipe(int descriptors[2]);
 int minirv_fstat(
     int descriptor,
     struct minirv_file_stat *status);
+int minirv_readdir(
+    const char *path,
+    unsigned int index,
+    struct minirv_directory_entry *entry);
 
 minirv_size_t minirv_strlen(const char *text);
 int minirv_strcmp(const char *left, const char *right);

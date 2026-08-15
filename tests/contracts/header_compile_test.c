@@ -25,8 +25,14 @@
 #include "../../user/include/limits.h"
 #include "../../user/include/runtime.h"
 
+_Static_assert(MINIRV_SYS_PS == 16,
+               "ps syscall ABI number changed");
+_Static_assert(MINIRV_SYS_MEMSTAT == 17,
+               "memstat syscall ABI number changed");
 _Static_assert(MINIRV_SYS_KILL == 18,
                "kill syscall ABI number changed");
+_Static_assert(MINIRV_SYS_READDIR == 19,
+               "readdir syscall ABI number changed");
 _Static_assert(
     _Generic(&uart_handle_interrupt,
              void (*)(void): 1,

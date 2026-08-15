@@ -80,7 +80,7 @@ static int shell_run_builtin(struct shell_pipeline *pipeline)
         (void)minirv_put_line(
             1, "builtins: cd exit help");
         (void)minirv_put_line(
-            1, "programs: echo cat mkdir rm");
+            1, "programs: echo cat mkdir rm ls");
         (void)minirv_put_line(
             1, "syntax: command [args] [< input] [> output] [| command]");
         return 1;

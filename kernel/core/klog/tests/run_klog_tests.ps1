@@ -28,8 +28,16 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$SerialDirectory = [IO.Path]::GetFullPath(
-    (Join-Path (Get-Location) 'build'))
+
+if ($env:MINIRV_WSL_START_PROCESS_BRIDGE) {
+  . $env:MINIRV_WSL_START_PROCESS_BRIDGE
+}
+if ($env:MINIRV_WSL_START_PROCESS_BRIDGE) {
+  $SerialDirectory = Join-Path $env:TEMP 'minirv-klog-tests'
+} else {
+  $SerialDirectory = [IO.Path]::GetFullPath(
+      (Join-Path (Get-Location) 'build'))
+}
 New-Item -ItemType Directory -Force `
     -Path $SerialDirectory | Out-Null
 

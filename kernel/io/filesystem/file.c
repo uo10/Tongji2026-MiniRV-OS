@@ -1,6 +1,7 @@
 #include "../../include/api/core/sync.h"
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
+#include "../buffer_cache/buffer_cache_internal.h"
 #include "../console/console_internal.h"
 #include "file_internal.h"
 #include "fs_format.h"
@@ -165,6 +166,7 @@ void vfs_file_close(struct vfs_file *file)
     struct minirv_inode *inode;
     struct minirv_pipe *pipe;
     i32 kind;
+    i32 writable;
 
     if (file_pointer_is_valid(file) == 0)
     {
@@ -174,6 +176,7 @@ void vfs_file_close(struct vfs_file *file)
     inode = 0;
     pipe = 0;
     kind = MINIRV_FILE_NONE;
+    writable = 0;
     spinlock_acquire(&file_table.lock);
     if (file->reference_count == 0U)
     {
@@ -188,6 +191,7 @@ void vfs_file_close(struct vfs_file *file)
     }
 
     kind = file->kind;
+    writable = file->writable;
     inode = file->inode;
     pipe = file->pipe;
     file->kind = MINIRV_FILE_CLOSING;
@@ -196,6 +200,16 @@ void vfs_file_close(struct vfs_file *file)
     if (kind == MINIRV_FILE_INODE)
     {
         (void)inode_put(inode);
+        /*
+         * The current filesystem has no journal or shutdown syscall.  Make a
+         * completed writable-file lifetime durable before close returns so a
+         * normal shell command followed by a VM stop does not lose data that
+         * is still only present in the write-back cache.
+         */
+        if (writable != 0)
+        {
+            (void)buffer_cache_flush();
+        }
     }
     else if (kind == MINIRV_FILE_PIPE_READER)
     {

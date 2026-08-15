@@ -13,7 +13,7 @@ BLOCK_SIZE = 1024
 DIRECT_BLOCKS = 12
 INODE_SIZE = 64
 DIR_ENTRY_SIZE = 32
-PROGRAMS = ("init", "sh", "echo", "cat", "mkdir", "rm")
+PROGRAMS = ("init", "sh", "echo", "cat", "mkdir", "rm", "ls")
 REQUIRED_SYMBOLS = {
     "init": ("minirv_fork", "minirv_exec", "minirv_wait", "minirv_exit"),
     "sh": (
@@ -30,6 +30,7 @@ REQUIRED_SYMBOLS = {
     "cat": ("minirv_open", "minirv_read", "minirv_write"),
     "mkdir": ("minirv_mkdir",),
     "rm": ("minirv_unlink",),
+    "ls": ("minirv_readdir",),
 }
 
 
@@ -180,7 +181,7 @@ def main() -> int:
     if "ecall" not in shell_disassembly or "<minirv_syscall6>" not in shell_disassembly:
         fail("shell ELF does not contain the runtime syscall entry")
     verify_image(arguments.image, arguments.user_dir)
-    print("[PASS] six user ELF files are valid and match fs.img exactly")
+    print("[PASS] seven user ELF files are valid and match fs.img exactly")
     return 0
 
 

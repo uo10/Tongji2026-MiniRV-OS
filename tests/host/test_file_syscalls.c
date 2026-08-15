@@ -159,11 +159,22 @@ static i64 invoke_transfer(
     return mock_syscall_invoke(identifier);
 }
 
+static i64 invoke_readdir(
+    const char *path,
+    i32 index,
+    struct minirv_directory_entry *entry)
+{
+    mock_syscall_set_address(0, (vaddr_t)path);
+    mock_syscall_set_i32(1, index);
+    mock_syscall_set_address(2, (vaddr_t)entry);
+    return mock_syscall_invoke(MINIRV_SYS_READDIR);
+}
+
 static void test_registration(void)
 {
     u32 identifier;
 
-    TEST("registers all eleven file syscall handlers");
+    TEST("registers all file syscall handlers without changing old IDs");
     prepare_filesystem();
     for (identifier = MINIRV_SYS_READ;
          identifier <= MINIRV_SYS_FSTAT;
@@ -171,12 +182,54 @@ static void test_registration(void)
     {
         ASSERT_TRUE(mock_syscall_is_registered(identifier));
     }
+    ASSERT_TRUE(mock_syscall_is_registered(MINIRV_SYS_READDIR));
     finish_filesystem();
 
     mock_syscall_reset();
     mock_syscall_registration_failure_id = MINIRV_SYS_MKDIR;
     mock_syscall_registration_failure_status = MINIRV_EBUSY;
     ASSERT_EQ(MINIRV_EBUSY, file_syscalls_register());
+}
+
+static void test_readdir(void)
+{
+    struct minirv_directory_entry entry;
+    file_descriptor_t file;
+
+    TEST("readdir handles root, cwd, empty, types, bounds and errors");
+    prepare_filesystem();
+    memset(&entry, 0xff, sizeof(entry));
+    ASSERT_EQ(0, invoke_readdir("/", 0, &entry));
+    ASSERT_EQ(MINIRV_OK, invoke_path(MINIRV_SYS_MKDIR, "/demo"));
+    file = (file_descriptor_t)invoke_path(
+        MINIRV_SYS_CREATE, "/demo/a.txt");
+    ASSERT_EQ(3, file);
+    ASSERT_EQ(MINIRV_OK, invoke_close(file));
+
+    memset(&entry, 0xff, sizeof(entry));
+    ASSERT_EQ(1, invoke_readdir("/", 0, &entry));
+    ASSERT_EQ(MINIRV_USER_FILE_DIRECTORY, entry.type);
+    ASSERT_EQ(4, entry.name_length);
+    ASSERT_TRUE(strcmp(entry.name, "demo") == 0);
+    ASSERT_EQ(0, invoke_readdir("/", 1, &entry));
+
+    memset(&entry, 0xff, sizeof(entry));
+    ASSERT_EQ(1, invoke_readdir("/demo", 0, &entry));
+    ASSERT_EQ(MINIRV_USER_FILE_REGULAR, entry.type);
+    ASSERT_EQ(5, entry.name_length);
+    ASSERT_TRUE(strcmp(entry.name, "a.txt") == 0);
+    ASSERT_EQ(0, invoke_readdir("/demo", 1, &entry));
+    ASSERT_EQ(MINIRV_OK, invoke_path(MINIRV_SYS_CHDIR, "/demo"));
+    ASSERT_EQ(1, invoke_readdir(".", 0, &entry));
+    ASSERT_TRUE(strcmp(entry.name, "a.txt") == 0);
+
+    ASSERT_EQ(MINIRV_ENOTDIR, invoke_readdir("a.txt", 0, &entry));
+    ASSERT_EQ(MINIRV_ENOENT, invoke_readdir("missing", 0, &entry));
+    ASSERT_EQ(MINIRV_EINVAL, invoke_readdir(".", -1, &entry));
+    mock_copy_to_user_mode = MINIRV_EFAULT;
+    ASSERT_EQ(MINIRV_EFAULT, invoke_readdir(".", 0, &entry));
+    mock_copy_to_user_mode = 0;
+    finish_filesystem();
 }
 
 static void test_regular_file_lifecycle(void)
@@ -306,6 +359,7 @@ int main(void)
     test_registration();
     test_regular_file_lifecycle();
     test_directory_and_pipe();
+    test_readdir();
     test_error_paths();
 
     TEST_END();

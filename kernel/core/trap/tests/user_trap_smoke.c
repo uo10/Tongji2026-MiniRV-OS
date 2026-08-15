@@ -211,8 +211,8 @@ static i64 user_trap_yield_handler(void)
         user_trap_test_migration_stage != 0) {
       record_failure(1ULL << 3);
     }
-    user_trap_test_migration_stage = 1;
     riscv_memory_fence();
+    user_trap_test_migration_stage = 1;
   }
 
   scheduler_yield();
@@ -233,8 +233,8 @@ static i64 user_trap_yield_handler(void)
         user_trap_test_migration_stage != 1) {
       record_failure(1ULL << 5);
     }
-    user_trap_test_migration_stage = 2;
     riscv_memory_fence();
+    user_trap_test_migration_stage = 2;
   }
 
   return ((i64)(u32)index << 8) | (u32)round;
@@ -530,8 +530,8 @@ static void run_positive_case(u32 hart_id)
       record_failure(1ULL << 17);
     }
 
-    user_trap_test_migration_allow = 1;
     riscv_memory_fence();
+    user_trap_test_migration_allow = 1;
     wait_for_counter(&user_trap_test_migration_done, 1);
 
     if (process_state_read(migration_process) !=
@@ -572,8 +572,8 @@ static void run_positive_case(u32 hart_id)
   if (hart_id == 0) {
     wait_for_counter(&user_trap_test_first_dispatches,
                      MINIRV_USER_TRAP_TEST_HARTS);
-    user_trap_test_continue = 1;
     riscv_memory_fence();
+    user_trap_test_continue = 1;
   } else {
     wait_for_counter(&user_trap_test_continue, 1);
   }

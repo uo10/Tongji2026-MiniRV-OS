@@ -29,6 +29,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if ($env:MINIRV_WSL_START_PROCESS_BRIDGE) {
+  . $env:MINIRV_WSL_START_PROCESS_BRIDGE
+}
+
 function Invoke-CheckedTool {
   param(
     [string]$Tool,

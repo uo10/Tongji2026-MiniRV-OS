@@ -59,6 +59,34 @@ def receive_until(serial, output, marker, deadline, start_offset=0):
     return False
 
 
+def run_shell_command(serial, output, command, expected, timeout):
+    start = len(output)
+    serial.sendall(command.encode("ascii") + b"\n")
+    marker = command.encode("ascii") + b"\r\n" + expected + b"$ "
+    if not receive_until(
+        serial,
+        output,
+        marker,
+        time.monotonic() + timeout,
+        start,
+    ):
+        return False
+    return bytes(output[start:]).startswith(marker)
+
+
+def abnormal_output(output):
+    lowered = bytes(output).lower()
+    markers = (
+        b"panic",
+        b"fatal",
+        b"unexpected trap",
+        b"kernel trap",
+        b"exception trap",
+        b"deadlock",
+    )
+    return next((marker for marker in markers if marker in lowered), None)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="MiniRV-OS production shell integration test"
@@ -66,6 +94,9 @@ def main():
     parser.add_argument("--kernel", required=True)
     parser.add_argument("--image", required=True)
     parser.add_argument("--timeout", type=int, default=20)
+    parser.add_argument("--cpus", type=int, default=1)
+    parser.add_argument("--memory", default="128M")
+    parser.add_argument("--log")
     parser.add_argument(
         "--qemu-path",
         default=shutil.which("qemu-system-riscv64"),
@@ -74,6 +105,9 @@ def main():
 
     if args.qemu_path is None:
         print("ERROR: qemu-system-riscv64 not found")
+        return 2
+    if args.cpus < 1:
+        print("ERROR: --cpus must be at least 1")
         return 2
     for path in (args.kernel, args.image):
         if not os.path.exists(path):
@@ -101,8 +135,8 @@ def main():
         "-global", "virtio-mmio.force-legacy=true",
         "-bios", "none",
         "-kernel", args.kernel,
-        "-m", "128M",
-        "-smp", "4",
+        "-m", args.memory,
+        "-smp", str(args.cpus),
         "-drive",
         "file={},format=raw,if=none,id=minirvfs".format(
             temporary_image
@@ -175,10 +209,82 @@ def main():
             print("FAIL: UART input was not echoed")
             return 1
 
+        command_start = len(output)
+        serial.sendall(b"echo hello\n")
+        if not receive_until(
+            serial,
+            output,
+            b"echo hello\r\nhello\r\n$ ",
+            deadline,
+            command_start,
+        ):
+            print("FAIL: /echo did not run through fork, exec, and wait")
+            return 1
+
+        command_output = bytes(output[command_start:])
+        if not command_output.startswith(b"echo hello\r\nhello\r\n$ "):
+            print("FAIL: unexpected /echo output or missing shell prompt")
+            return 1
+
+        shell_cases = (
+            ("mkdir demo", b""),
+            ("echo persistent > demo/a.txt", b""),
+            ("cat demo/a.txt", b"persistent\r\n"),
+            ("ls demo", b"a.txt\r\n"),
+            ("echo pipe-test | cat", b"pipe-test\r\n"),
+            ("rm demo/a.txt", b""),
+            ("ls demo", b""),
+        )
+        for command_text, expected_output in shell_cases:
+            if not run_shell_command(
+                serial,
+                output,
+                command_text,
+                expected_output,
+                args.timeout,
+            ):
+                print("FAIL: shell command did not complete: {}".format(
+                    command_text
+                ))
+                return 1
+
+        for stress_index in range(100):
+            command_text = "echo stress-{:03d}".format(stress_index)
+            expected_output = "stress-{:03d}\r\n".format(
+                stress_index
+            ).encode("ascii")
+            if not run_shell_command(
+                serial,
+                output,
+                command_text,
+                expected_output,
+                args.timeout,
+            ):
+                print("FAIL: shell stress command did not complete: {}".format(
+                    command_text
+                ))
+                return 1
+
+        abnormal_marker = abnormal_output(output)
+        if abnormal_marker is not None:
+            print("FAIL: abnormal kernel output was observed: {}".format(
+                abnormal_marker.decode("ascii")
+            ))
+            return 1
+
         print("Production boot to /init and /sh: PASS")
         print("UART interrupt, console wakeup, and shell help: PASS")
+        print("Shell fork, exec /echo, wait, and prompt recovery: PASS")
+        print("Directory ABI and required shell command closure: PASS")
+        print("100-command process and resource stability loop: PASS")
         return 0
     finally:
+        if args.log is not None:
+            log_path = os.path.abspath(args.log)
+            os.makedirs(os.path.dirname(log_path), exist_ok=True)
+            with open(log_path, "wb") as log_file:
+                log_file.write(output)
+            print("UART log: {}".format(log_path))
         if serial is not None:
             serial.close()
         listener.close()

@@ -1,4 +1,4 @@
-TOOLCHAIN_PREFIX ?= riscv-none-elf-
+TOOLCHAIN_PREFIX ?= riscv64-unknown-elf-
 
 CC := $(TOOLCHAIN_PREFIX)gcc
 NM := $(TOOLCHAIN_PREFIX)nm
@@ -7,6 +7,12 @@ QEMU ?= qemu-system-riscv64
 POWERSHELL ?= powershell.exe
 PYTHON ?= python3
 FS_IMAGE ?= ../fs.img
+CPUS ?= 1
+MEMORY ?= 128M
+SYSTEM_TEST_TIMEOUT ?= 20
+REGRESSION_ROUND ?= manual
+SYSTEM_TEST_LOG ?= $(BUILD_DIR)/system-integration-round-$(REGRESSION_ROUND)-cpus-$(CPUS).log
+SYSTEM_PERSISTENCE_LOG_PREFIX ?= $(BUILD_DIR)/system-persistence-round-$(REGRESSION_ROUND)-cpus-$(CPUS)
 
 BUILD_DIR := build
 IO_BUILD_DIR ?= ../build/io
@@ -282,7 +288,7 @@ ASFLAGS := $(COMMON_FLAGS)
 LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	-Wl,--build-id=none -Wl,--gc-sections -T linker.ld
 
-.PHONY: all test test-boot test-memory test-vm test-vm-clone test-sync \
+.PHONY: all qemu test test-boot test-memory test-vm test-vm-clone test-sync \
 	test-sleeplock \
 	test-interrupt test-klog test-trap test-syscall test-process \
 	test-process-lifecycle test-process-reaper test-process-kill \
@@ -291,6 +297,15 @@ LDFLAGS := $(ARCH_FLAGS) -nostdlib -nostartfiles -static -no-pie \
 	test-system-integration io-production
 
 all: $(PRODUCTION_ELF)
+
+qemu: $(PRODUCTION_ELF)
+	$(QEMU) -machine virt \
+		-global virtio-mmio.force-legacy=true \
+		-bios none -kernel "$(PRODUCTION_ELF)" \
+		-m "$(MEMORY)" -smp "$(CPUS)" \
+		-drive file="$(FS_IMAGE)",format=raw,if=none,id=minirvfs \
+		-device virtio-blk-device,drive=minirvfs,bus=virtio-mmio-bus.0 \
+		-nographic -no-reboot
 
 test: test-boot test-memory test-vm test-vm-clone test-sync test-sleeplock \
 	test-interrupt test-klog \
@@ -304,7 +319,18 @@ test-system-integration: $(PRODUCTION_ELF)
 		--kernel "$(PRODUCTION_ELF)" \
 		--image "$(FS_IMAGE)" \
 		--qemu-path "$(QEMU)" \
-		--timeout 20
+		--cpus "$(CPUS)" \
+		--memory "$(MEMORY)" \
+		--log "$(SYSTEM_TEST_LOG)" \
+		--timeout "$(SYSTEM_TEST_TIMEOUT)"
+	$(PYTHON) tests/run_system_persistence_test.py \
+		--kernel "$(PRODUCTION_ELF)" \
+		--image "$(FS_IMAGE)" \
+		--qemu-path "$(QEMU)" \
+		--cpus "$(CPUS)" \
+		--memory "$(MEMORY)" \
+		--log-prefix "$(SYSTEM_PERSISTENCE_LOG_PREFIX)" \
+		--timeout "$(SYSTEM_TEST_TIMEOUT)"
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)
 	$(POWERSHELL) -NoProfile -ExecutionPolicy Bypass \
@@ -617,8 +643,7 @@ test-scheduler: $(PRODUCTION_ELF) $(SCHEDULER_SMOKE_ELF) \
 		-ReturnedEntryElf "$(SCHEDULER_RETURNED_ENTRY_ELF)"
 
 $(BUILD_DIR):
-	$(POWERSHELL) -NoProfile -Command \
-		"New-Item -ItemType Directory -Force -Path '$(BUILD_DIR)' | Out-Null"
+	mkdir -p $@
 
 io-production:
 	$(MAKE) -C ../kernel/io all RISCV_CC="$(CC)" \

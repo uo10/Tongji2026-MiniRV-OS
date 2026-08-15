@@ -6,7 +6,7 @@
 
 ## 模块职责
 
-- 实现 `read`、`write`、`open`、`close`、`create`、`unlink`、`mkdir`、`chdir`、`dup`、`pipe`、`fstat`。
+- 实现 `read`、`write`、`open`、`close`、`create`、`unlink`、`mkdir`、`chdir`、`dup`、`pipe`、`fstat`、`readdir`。
 - 将文件类系统调用注册到 A 的系统调用分发器。
 
 ## 模块不负责什么
@@ -24,7 +24,6 @@
 - `syscall_register`
 - `syscall_get_i32`
 - `syscall_get_address`
-- `syscall_get_string`
 - `process_current_io`
 - `copy_from_user`
 - `copy_to_user`
@@ -34,6 +33,10 @@
 - `read`、`write` 使用 256 字节内核缓冲分块，并仅通过
   `copy_from_user` / `copy_to_user` 访问用户内存。
 - 路径最长 127 字节（另含结尾 `\0`）；空路径返回 `EINVAL`。
+- 路径按字节安全复制到首个 `\0`，因此允许短字符串位于用户映射末端。
+- `readdir(path, index, entry)` 的逻辑索引跳过 `.`、`..` 和空槽；
+  返回 `1` 表示一项、`0` 表示结束、负数表示错误。输出只包含公共
+  文件类型、名字长度和 32 字节名字缓冲，不泄露 inode 或磁盘目录项。
 - `create` 创建或截断普通文件，并以可读写模式返回文件描述符。
 - `dup` 共享同一文件对象及偏移；`pipe` 原子占用两个描述符。
 - `chdir` 只接受目录；`unlink` 的打开文件、当前工作目录保护由
