@@ -40,6 +40,7 @@ TEST_ASFLAGS := -DMINIRV_CONSOLE_POLL_TEST \
 
 BLOCK_TEST_CFLAGS := -std=c11 -Wall -Wextra -Werror \
 	-DMINIRV_BLOCK_DEVICE_TEST \
+	-DMINIRV_JOURNAL_TEST_BYPASS \
 	-I ../.. \
 	-include stubs/kernel_stubs.h \
 	$(RISCV_ARCH_FLAGS) \
@@ -65,6 +66,7 @@ BLOCK_TEST_OBJS := $(BUILD_DIR)/block-test-start.o \
 	$(BUILD_DIR)/block-device-test.o \
 	$(BUILD_DIR)/block-test-virtio-blk.o \
 	$(BUILD_DIR)/block-test-buffer-cache.o \
+	$(BUILD_DIR)/block-test-journal.o \
 	$(BUILD_DIR)/block-test-superblock.o \
 	$(BUILD_DIR)/block-test-bitmap.o
 
@@ -133,6 +135,12 @@ $(BUILD_DIR)/block-test-buffer-cache.o: ../../kernel/io/buffer_cache/buffer_cach
 		../../kernel/include/api/core/sync.h \
 		../../kernel/include/api/io/storage.h \
 		../../kernel/include/base/error.h
+	@mkdir -p $(BUILD_DIR)
+	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/block-test-journal.o: ../../kernel/io/fs_journal/journal.c \
+		../../kernel/io/fs_journal/journal_internal.h \
+		../../kernel/io/buffer_cache/buffer_cache_internal.h
 	@mkdir -p $(BUILD_DIR)
 	$(RISCV_CC) $(BLOCK_TEST_CFLAGS) -c -o $@ $<
 

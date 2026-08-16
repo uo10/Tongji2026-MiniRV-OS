@@ -19,7 +19,7 @@
 #define MINIRV_FS_MAGIC 0x4D525646U
 
 /* 当前冻结的磁盘格式版本。 */
-#define MINIRV_FS_FORMAT_VERSION 1U
+#define MINIRV_FS_FORMAT_VERSION 2U
 
 /*
  * 每个磁盘块的大小。
@@ -57,6 +57,11 @@
  * 每个 inode 中直接数据块的数量。
  */
 #define MINIRV_FS_DIRECT_BLOCKS 12U
+
+/* 固定物理重做日志：一个头块和十二个 payload 块。 */
+#define MINIRV_FS_JOURNAL_MAX_ENTRIES 12U
+#define MINIRV_FS_JOURNAL_BLOCKS \
+    (1U + MINIRV_FS_JOURNAL_MAX_ENTRIES)
 
 /*
  * 每个 inode 中地址项总数。
@@ -145,6 +150,13 @@ struct minirv_superblock
     u32 bitmap_blocks;
 
     /*
+     * journal 区起始块号和总块数。
+     * 第一个块是提交头，其余块保存完整的重做块镜像。
+     */
+    u32 journal_start;
+    u32 journal_blocks;
+
+    /*
      * 数据区起始块号。
      */
     u32 data_start;
@@ -155,7 +167,7 @@ struct minirv_superblock
     u32 data_blocks;
 };
 
-#define MINIRV_FS_SUPERBLOCK_DISK_SIZE 44U
+#define MINIRV_FS_SUPERBLOCK_DISK_SIZE 52U
 #define MINIRV_FS_DISK_INODE_SIZE 64U
 #define MINIRV_FS_DIR_ENTRY_SIZE 32U
 
@@ -252,7 +264,8 @@ _Static_assert(
     __builtin_offsetof(struct minirv_superblock, magic) == 0U &&
         __builtin_offsetof(struct minirv_superblock, format_version) == 4U &&
         __builtin_offsetof(struct minirv_superblock, total_blocks) == 8U &&
-        __builtin_offsetof(struct minirv_superblock, data_blocks) == 40U,
+        __builtin_offsetof(struct minirv_superblock, journal_start) == 36U &&
+        __builtin_offsetof(struct minirv_superblock, data_blocks) == 48U,
     "unexpected superblock field offsets");
 
 _Static_assert(

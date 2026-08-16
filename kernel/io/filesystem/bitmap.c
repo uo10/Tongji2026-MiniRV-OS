@@ -1,6 +1,7 @@
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
 #include "../buffer_cache/buffer_cache_internal.h"
+#include "../fs_journal/journal_internal.h"
 #include "bitmap_internal.h"
 #include "superblock_internal.h"
 
@@ -242,7 +243,7 @@ i32 bitmap_alloc(u32 *block_number)
             if (bitmap_get_bit(buffer->data, bit_in_block) == 0)
             {
                 bitmap_set_bit(buffer->data, bit_in_block);
-                result = buffer_mark_dirty(buffer);
+                result = journal_mark_dirty(buffer);
 
                 if (result < 0)
                 {
@@ -304,7 +305,7 @@ i32 bitmap_free(u32 block_number)
     }
 
     bitmap_clear_bit(buffer->data, bit_in_block);
-    result = buffer_mark_dirty(buffer);
+    result = journal_mark_dirty(buffer);
 
     if (result < 0)
     {

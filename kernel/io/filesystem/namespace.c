@@ -5,6 +5,7 @@
 #include "../../include/base/types.h"
 #include "../../../user/include/file.h"
 #include "../buffer_cache/buffer_cache_internal.h"
+#include "../fs_journal/journal_internal.h"
 #include "directory_internal.h"
 #include "file_internal.h"
 #include "fs_format.h"
@@ -230,7 +231,7 @@ i32 namespace_open(
     return status;
 }
 
-i32 namespace_create(
+static i32 namespace_create_impl(
     struct minirv_inode *cwd,
     const char *path,
     usize path_length,
@@ -349,7 +350,7 @@ i32 namespace_create(
     return status;
 }
 
-i32 namespace_mkdir(
+static i32 namespace_mkdir_impl(
     struct minirv_inode *cwd,
     const char *path,
     usize path_length)
@@ -433,13 +434,12 @@ i32 namespace_mkdir(
 
     (void)inode_put(directory);
     (void)inode_put(parent);
-    status = buffer_cache_flush();
     sleeplock_release(&namespace_lock);
     (void)trailing_slash;
-    return status;
+    return MINIRV_OK;
 }
 
-i32 namespace_unlink(
+static i32 namespace_unlink_impl(
     struct minirv_inode *cwd,
     const char *path,
     usize path_length)
@@ -564,12 +564,80 @@ i32 namespace_unlink(
 
     (void)inode_put(removed);
     (void)inode_put(parent);
-    if (status == MINIRV_OK)
-    {
-        status = buffer_cache_flush();
-    }
     sleeplock_release(&namespace_lock);
     return status;
+}
+
+static i32 namespace_finish_transaction(i32 status)
+{
+    i32 journal_status;
+
+    if (status < 0)
+    {
+        journal_status = journal_abort();
+        return journal_status < 0 ? journal_status : status;
+    }
+    return journal_commit();
+}
+
+i32 namespace_create(
+    struct minirv_inode *cwd,
+    const char *path,
+    usize path_length,
+    struct vfs_file **result)
+{
+    i32 status;
+    i32 journal_status;
+
+    status = journal_begin();
+    if (status < 0)
+    {
+        return status;
+    }
+    status = namespace_create_impl(cwd, path, path_length, result);
+    if (status < 0)
+    {
+        return namespace_finish_transaction(status);
+    }
+    journal_status = journal_commit();
+    if (journal_status < 0 && result != 0 && *result != 0)
+    {
+        vfs_file_close(*result);
+        *result = 0;
+    }
+    return journal_status;
+}
+
+i32 namespace_mkdir(
+    struct minirv_inode *cwd,
+    const char *path,
+    usize path_length)
+{
+    i32 status;
+
+    status = journal_begin();
+    if (status < 0)
+    {
+        return status;
+    }
+    status = namespace_mkdir_impl(cwd, path, path_length);
+    return namespace_finish_transaction(status);
+}
+
+i32 namespace_unlink(
+    struct minirv_inode *cwd,
+    const char *path,
+    usize path_length)
+{
+    i32 status;
+
+    status = journal_begin();
+    if (status < 0)
+    {
+        return status;
+    }
+    status = namespace_unlink_impl(cwd, path, path_length);
+    return namespace_finish_transaction(status);
 }
 
 i32 namespace_resolve_directory(

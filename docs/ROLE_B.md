@@ -18,7 +18,7 @@
 ## 文件系统
 
 - 目录：`kernel/io/filesystem/`、`kernel/io/fs_journal/`、`mkfs/`
-- 后续分支：`feat/b-filesystem`、`feat/b-fs-journal`
+- 文件系统日志实现分支：`feat/b-fs-journal`
 - 职责：超级块、磁盘布局、空闲块位图、inode、目录项、路径解析、普通文件、目录、引用计数、事务或日志和镜像制作工具。
 
 ## 进程 I/O 上下文
@@ -44,7 +44,7 @@
 ## 当前阶段
 
 - 当前允许实现 inode、目录、路径解析、进程 I/O、文件类系统调用、用户运行时和 Shell。
-- 文件系统日志和崩溃恢复后置到独立 `feat/b-fs-journal` 分支。
+- 文件系统日志和启动恢复在独立 `feat/b-fs-journal` 分支实现，不向 A 暴露内部结构。
 - 不创建 `demo-server/` 或 `web/`。
 - 不实现启动、页表、进程调度、Trap 或系统调用分发器。
 - 不访问 A 私有结构。

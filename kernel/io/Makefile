@@ -56,10 +56,20 @@ BUFFER_CACHE_HEADERS := buffer_cache/buffer_cache_internal.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 BUFFER_CACHE_OBJECT := $(BUILD_DIR)/buffer_cache.o
 
+JOURNAL_SOURCE := fs_journal/journal.c
+JOURNAL_HEADERS := fs_journal/journal_internal.h \
+	buffer_cache/buffer_cache_internal.h \
+	filesystem/fs_format.h \
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
+	$(ROOT_DIR)/kernel/include/api/io/storage.h \
+	$(ROOT_DIR)/kernel/include/base/error.h
+JOURNAL_OBJECT := $(BUILD_DIR)/journal.o
+
 SUPERBLOCK_SOURCE := filesystem/superblock.c
 SUPERBLOCK_HEADERS := filesystem/superblock_internal.h \
 	filesystem/bitmap_internal.h \
 	filesystem/fs_format.h \
+	fs_journal/journal_internal.h \
 	buffer_cache/buffer_cache_internal.h \
 	$(ROOT_DIR)/kernel/include/api/core/sync.h \
 	$(ROOT_DIR)/kernel/include/api/io/storage.h \
@@ -70,6 +80,7 @@ BITMAP_SOURCE := filesystem/bitmap.c
 BITMAP_HEADERS := filesystem/bitmap_internal.h \
 	filesystem/superblock_internal.h \
 	filesystem/fs_format.h \
+	fs_journal/journal_internal.h \
 	buffer_cache/buffer_cache_internal.h \
 	$(ROOT_DIR)/kernel/include/api/core/sync.h \
 	$(ROOT_DIR)/kernel/include/api/io/storage.h \
@@ -81,6 +92,7 @@ INODE_HEADERS := filesystem/inode_internal.h \
 	filesystem/bitmap_internal.h \
 	filesystem/superblock_internal.h \
 	filesystem/fs_format.h \
+	fs_journal/journal_internal.h \
 	buffer_cache/buffer_cache_internal.h \
 	$(ROOT_DIR)/kernel/include/api/core/sync.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
@@ -115,6 +127,7 @@ FILE_HEADERS := filesystem/file_internal.h \
 	filesystem/namespace_internal.h \
 	filesystem/pipe_internal.h \
 	filesystem/inode_internal.h \
+	fs_journal/journal_internal.h \
 	console/console_internal.h \
 	$(ROOT_DIR)/user/include/file.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
@@ -126,6 +139,7 @@ NAMESPACE_HEADERS := filesystem/namespace_internal.h \
 	filesystem/path_internal.h \
 	filesystem/directory_internal.h \
 	filesystem/inode_internal.h \
+	fs_journal/journal_internal.h \
 	$(ROOT_DIR)/user/include/file.h \
 	$(ROOT_DIR)/kernel/include/base/error.h
 NAMESPACE_OBJECT := $(BUILD_DIR)/namespace.o
@@ -154,7 +168,7 @@ FILE_SYSCALLS_HEADERS := filesystem/file_internal.h \
 	$(ROOT_DIR)/user/include/syscall_ids.h
 FILE_SYSCALLS_OBJECT := $(BUILD_DIR)/file_syscalls.o
 
-.PHONY: all io uart console storage block-device buffer-cache superblock \
+.PHONY: all io uart console storage block-device buffer-cache fs-journal superblock \
 	bitmap inode directory path file-objects process-io file-syscalls clean
 
 all: io
@@ -166,12 +180,14 @@ uart: $(UART_OBJECT)
 
 console: $(CONSOLE_OBJECT)
 
-storage: block-device buffer-cache superblock bitmap inode directory path file-objects process-io file-syscalls
+storage: block-device buffer-cache fs-journal superblock bitmap inode directory path file-objects process-io file-syscalls
 	@echo "=== kernel/io storage compile checks passed ==="
 
 block-device: $(BLOCK_OBJECT)
 
 buffer-cache: $(BUFFER_CACHE_OBJECT)
+
+fs-journal: $(JOURNAL_OBJECT)
 
 superblock: $(SUPERBLOCK_OBJECT)
 
@@ -202,6 +218,9 @@ $(BLOCK_OBJECT): $(BLOCK_SOURCE) $(BLOCK_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
 $(BUFFER_CACHE_OBJECT): $(BUFFER_CACHE_SOURCE) $(BUFFER_CACHE_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
+
+$(JOURNAL_OBJECT): $(JOURNAL_SOURCE) $(JOURNAL_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(KERNEL_CPPFLAGS) $(KERNEL_CFLAGS) -c -o $@ $<
 
 $(SUPERBLOCK_OBJECT): $(SUPERBLOCK_SOURCE) $(SUPERBLOCK_HEADERS) | $(BUILD_DIR)
@@ -236,7 +255,7 @@ $(FILE_SYSCALLS_OBJECT): $(FILE_SYSCALLS_SOURCE) $(FILE_SYSCALLS_HEADERS) | $(BU
 
 clean:
 	rm -f $(UART_OBJECT) $(CONSOLE_OBJECT) $(BLOCK_OBJECT) \
-		$(BUFFER_CACHE_OBJECT) $(SUPERBLOCK_OBJECT) \
+		$(BUFFER_CACHE_OBJECT) $(JOURNAL_OBJECT) $(SUPERBLOCK_OBJECT) \
 		$(BITMAP_OBJECT) $(INODE_OBJECT) $(DIRECTORY_OBJECT) $(PATH_OBJECT) \
 		$(PIPE_OBJECT) $(FILE_OBJECT) $(NAMESPACE_OBJECT) $(PROCESS_IO_OBJECT) \
 		$(FILE_SYSCALLS_OBJECT)

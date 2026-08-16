@@ -285,8 +285,10 @@ static void test_default_layout(const char *mkfs_path)
     ASSERT_EQ(13, superblock.inode_blocks);
     ASSERT_EQ(15, superblock.bitmap_start);
     ASSERT_EQ(1, superblock.bitmap_blocks);
-    ASSERT_EQ(16, superblock.data_start);
-    ASSERT_EQ(4080, superblock.data_blocks);
+    ASSERT_EQ(16, superblock.journal_start);
+    ASSERT_EQ(MINIRV_FS_JOURNAL_BLOCKS, superblock.journal_blocks);
+    ASSERT_EQ(29, superblock.data_start);
+    ASSERT_EQ(4067, superblock.data_blocks);
     ASSERT_EQ(
         524288,
         MINIRV_DIV_ROUND_UP(UINT32_MAX, MINIRV_FS_BLOCK_SIZE * 8U));
@@ -415,8 +417,8 @@ static void test_invalid_arguments(const char *mkfs_path)
     ASSERT_TRUE(run_mkfs(mkfs_path, test_image_path, "0") != 0);
     ASSERT_TRUE(run_mkfs(mkfs_path, test_image_path, "not-a-number") != 0);
     ASSERT_TRUE(run_mkfs(mkfs_path, test_image_path, "4294967296") != 0);
-    ASSERT_TRUE(run_mkfs(mkfs_path, test_image_path, "16") != 0);
-    ASSERT_EQ(0, run_mkfs(mkfs_path, test_image_path, "17"));
+    ASSERT_TRUE(run_mkfs(mkfs_path, test_image_path, "29") != 0);
+    ASSERT_EQ(0, run_mkfs(mkfs_path, test_image_path, "30"));
 }
 
 static void test_repeated_generation(const char *mkfs_path)
@@ -440,7 +442,8 @@ static void test_repeated_generation(const char *mkfs_path)
         sizeof(superblock),
         MINIRV_FS_BLOCK_SIZE);
     ASSERT_EQ(2, superblock.bitmap_blocks);
-    ASSERT_EQ(17, superblock.data_start);
+    ASSERT_EQ(17, superblock.journal_start);
+    ASSERT_EQ(30, superblock.data_start);
     ASSERT_EQ(0, close(image_fd));
 
     ASSERT_EQ(0, run_mkfs(mkfs_path, test_image_path, "4096"));

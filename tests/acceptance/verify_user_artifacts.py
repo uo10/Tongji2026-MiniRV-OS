@@ -114,13 +114,17 @@ def verify_image(image_path: Path, user_dir: Path) -> None:
     image = image_path.read_bytes()
     if len(image) < 2 * BLOCK_SIZE:
         fail("filesystem image is too small")
-    superblock = struct.unpack_from("<11I", image, BLOCK_SIZE)
+    superblock = struct.unpack_from("<13I", image, BLOCK_SIZE)
     magic, version, total, block_size = superblock[:4]
     inode_start = superblock[5]
     bitmap_start = superblock[7]
-    data_start = superblock[9]
-    if magic != 0x4D525646 or version != 1 or block_size != BLOCK_SIZE:
+    journal_start = superblock[9]
+    journal_blocks = superblock[10]
+    data_start = superblock[11]
+    if magic != 0x4D525646 or version != 2 or block_size != BLOCK_SIZE:
         fail("invalid filesystem superblock")
+    if journal_blocks != 13 or data_start != journal_start + journal_blocks:
+        fail("invalid filesystem journal layout")
     if len(image) != total * BLOCK_SIZE:
         fail("filesystem image length does not match superblock")
 
@@ -155,6 +159,9 @@ def verify_image(image_path: Path, user_dir: Path) -> None:
 
     if not bitmap_used(image, bitmap_start, data_start):
         fail("root directory block is free in bitmap")
+    for block in range(journal_start, journal_start + journal_blocks):
+        if not bitmap_used(image, bitmap_start, block):
+            fail(f"journal block {block} is free in bitmap")
 
 
 def main() -> int:

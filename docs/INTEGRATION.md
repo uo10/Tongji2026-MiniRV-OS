@@ -51,11 +51,11 @@ Trap frame 的 `a0`，`sepc` 增加 4，最后由 `sret` 返回用户态。
 - `>` 使用真实 `create/dup/close/write`；`|` 使用真实 `pipe/dup/close/read/write`。
 - `cd` 修改当前 Shell 的 cwd，子进程继承 cwd。
 - 目录枚举 syscall 为 19，不暴露 inode 或磁盘目录项私有布局。
-- 可写 inode 最后关闭以及成功的目录变更会同步脏缓存，使正常完成的 Shell 写入
-  在同镜像重启后可见。
-
-当前同步策略用于正常命令完成后的持久化；文件系统尚无日志，不等价于断电或任意
-时刻强制终止下的崩溃一致性。
+- 文件系统格式 v2 提供固定 12 项物理 redo journal；文件写、create/truncate、mkdir
+  和 unlink 按 `payload → commit header → home blocks → clear header` 提交。
+- 启动在 bitmap/inode 可见前重放已提交事务；整机测试同时验证正常重启持久化和
+  “已提交、未安装”事务的确定性恢复。
+- 当前 VirtIO 尚无真实硬件 cache flush/barrier，保证范围以 QEMU 同步块请求为准。
 
 ## 验证入口
 

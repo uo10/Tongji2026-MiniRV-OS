@@ -13,6 +13,7 @@ SYSTEM_TEST_TIMEOUT ?= 20
 REGRESSION_ROUND ?= manual
 SYSTEM_TEST_LOG ?= $(BUILD_DIR)/system-integration-round-$(REGRESSION_ROUND)-cpus-$(CPUS).log
 SYSTEM_PERSISTENCE_LOG_PREFIX ?= $(BUILD_DIR)/system-persistence-round-$(REGRESSION_ROUND)-cpus-$(CPUS)
+SYSTEM_JOURNAL_LOG ?= $(BUILD_DIR)/system-journal-recovery-round-$(REGRESSION_ROUND)-cpus-$(CPUS).log
 
 BUILD_DIR := build
 IO_BUILD_DIR ?= ../build/io
@@ -171,6 +172,7 @@ IO_OBJECTS := \
 	$(IO_BUILD_DIR)/console.o \
 	$(IO_BUILD_DIR)/virtio_blk.o \
 	$(IO_BUILD_DIR)/buffer_cache.o \
+	$(IO_BUILD_DIR)/journal.o \
 	$(IO_BUILD_DIR)/superblock.o \
 	$(IO_BUILD_DIR)/bitmap.o \
 	$(IO_BUILD_DIR)/inode.o \
@@ -330,6 +332,14 @@ test-system-integration: $(PRODUCTION_ELF)
 		--cpus "$(CPUS)" \
 		--memory "$(MEMORY)" \
 		--log-prefix "$(SYSTEM_PERSISTENCE_LOG_PREFIX)" \
+		--timeout "$(SYSTEM_TEST_TIMEOUT)"
+	$(PYTHON) tests/run_fs_journal_recovery_test.py \
+		--kernel "$(PRODUCTION_ELF)" \
+		--image "$(FS_IMAGE)" \
+		--qemu-path "$(QEMU)" \
+		--cpus "$(CPUS)" \
+		--memory "$(MEMORY)" \
+		--log "$(SYSTEM_JOURNAL_LOG)" \
 		--timeout "$(SYSTEM_TEST_TIMEOUT)"
 
 test-boot: $(PRODUCTION_ELF) $(SMOKE_ELF) $(NEGATIVE_ELF)

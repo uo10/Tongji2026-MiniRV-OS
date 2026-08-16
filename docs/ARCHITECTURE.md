@@ -27,6 +27,7 @@ MiniRV-OS 是从零实现的简化 RISC-V 教学操作系统。项目参考 xv6 
 ISA、ABI 和 freestanding 规则构建，`check-integration` 验证跨模块符号闭包、
 接口所有权和私有 include 边界。
 
-测试替身只保留在 B 的独立 Host/QEMU 测试中，不进入生产组件构建。完整用户态
-启动仍等待 A 的 `fork`、ELF `exec`、首进程与启动编排；文件系统日志、崩溃恢复
-和可视化前端继续延期。
+测试替身只保留在 B 的独立 Host/QEMU 测试中，不进入生产组件构建。当前生产链路已
+完成 `Kernel -> PID 1 -> exec("/init") -> fork -> exec("/sh") -> Shell`，并通过真实
+VirtIO `fs.img` 提供目录、文件、管道与重定向。B 的固定容量物理块级 redo journal
+在挂载早期完成崩溃恢复；可视化前端仍属于后续阶段。

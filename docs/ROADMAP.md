@@ -19,13 +19,14 @@
 - 单核与四核生产整机测试、100 次连续命令和同镜像重启持久化。
 - 2026-08-15 连续三轮完整回归通过。
 
-当前候选冻结点为 `chore/shared-interface-directory-enumeration` 工作树；只有人工
-确认后才能提交、打标签或形成 `week4-baseline`。
+Week 4 A/B 基线已记录在提交 `73ddb25`；是否打 `week4-baseline` 标签仍需人工
+确认。
 
 ## 后续工作（不属于 Week 4 冻结条件）
 
 - VirtIO 中断驱动请求的进一步完善。
-- 文件系统日志、断电一致性与崩溃恢复。
+- 文件系统 v2 redo journal 已在 `feat/b-fs-journal` 实现；后续仅剩真实硬件
+  flush/barrier、并行事务和完整 fsck。
 - 更完整的资源可观测性与长期压力测试。
 - Web/Host Bridge 展示层。
 

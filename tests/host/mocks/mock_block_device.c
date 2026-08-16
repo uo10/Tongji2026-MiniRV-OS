@@ -9,6 +9,7 @@
 
 static u8 mock_blocks[MOCK_BLOCK_COUNT][MINIRV_FS_BLOCK_SIZE];
 static i32 fail_next_read;
+static u32 fail_write_number;
 static i32 reenter_on_read;
 static u32 reenter_read_block;
 static i32 reenter_on_write;
@@ -35,11 +36,17 @@ void mock_block_device_reset(void)
     }
 
     fail_next_read = 0;
+    fail_write_number = 0U;
     reenter_on_read = 0;
     reenter_on_write = 0;
     mock_block_read_count = 0U;
     mock_block_write_count = 0U;
     mock_reentrant_buffer = 0;
+}
+
+void mock_block_device_fail_write_number(u32 write_number)
+{
+    fail_write_number = write_number;
 }
 
 void mock_block_device_fail_next_read(void)
@@ -135,6 +142,14 @@ i32 block_device_write(u32 block_number, const void *source)
     }
 
     mock_block_write_count++;
+
+    if (
+        fail_write_number != 0U &&
+        mock_block_write_count == fail_write_number)
+    {
+        fail_write_number = 0U;
+        return MINIRV_EIO;
+    }
 
     if (
         reenter_on_write != 0 &&

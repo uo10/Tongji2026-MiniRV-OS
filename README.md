@@ -37,9 +37,9 @@ make test-system-integration CPUS=1
 make test-system-integration CPUS=4
 ```
 
-2026-08-15 的 WSL2/QEMU 8.2.2 环境已连续完成三轮完整回归。整机测试逐条验证
-Shell 输出和提示符恢复，执行 100 次连续命令，并用同一个临时镜像完成两次启动
-的持久化检查。详情见 `docs/TEST_REPORT.md`。
+Week 4 基线已完成三轮完整回归。在 `feat/b-fs-journal` 上，文件系统格式 v2
+进一步加入固定容量物理块级 redo journal；单核和四核整机已验证普通重启持久化、
+已提交事务的启动重放和日志头清理。详情见 `docs/TEST_REPORT.md`。
 
-当前文件系统没有日志，不承诺断电时的崩溃一致性；Web 与 Host Bridge 不属于
-本阶段基线。
+当前日志实现仍以 QEMU 同步 VirtIO 请求的完成顺序为保证边界，尚未提供真实硬件
+flush/barrier；Web 与 Host Bridge 不属于本阶段。

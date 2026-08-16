@@ -150,7 +150,8 @@ select_victim_buffer(void)
     {
         if (
             current->reference_count == 0U &&
-            current->busy == 0)
+            current->busy == 0 &&
+            current->pin_count == 0U)
         {
             return current;
         }
@@ -552,6 +553,12 @@ i32 buffer_write(
         return MINIRV_EBUSY;
     }
 
+    if (buffer->pin_count != 0U)
+    {
+        spinlock_release(&buffer_cache.lock);
+        return MINIRV_EBUSY;
+    }
+
     block_number =
         buffer->block_number;
 
@@ -583,6 +590,101 @@ i32 buffer_write(
         return result;
     }
 
+    return MINIRV_OK;
+}
+
+/* 日志提交阶段唯一允许的 pinned home-block 写回入口。 */
+i32 buffer_write_pinned(struct minirv_buffer *buffer)
+{
+    u32 block_number;
+    i32 result;
+
+    if (buffer_pointer_is_valid(buffer) == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    spinlock_acquire(&buffer_cache.lock);
+    if (
+        buffer->bound == 0 ||
+        buffer->valid == 0 ||
+        buffer->busy != 1 ||
+        buffer->reference_count != 1U ||
+        buffer->pin_count == 0U)
+    {
+        spinlock_release(&buffer_cache.lock);
+        return MINIRV_EBUSY;
+    }
+    block_number = buffer->block_number;
+    spinlock_release(&buffer_cache.lock);
+
+    result = block_device_write(block_number, buffer->data);
+
+    spinlock_acquire(&buffer_cache.lock);
+    if (result == MINIRV_OK)
+    {
+        buffer->dirty = 0;
+    }
+    spinlock_release(&buffer_cache.lock);
+    return result;
+}
+
+i32 buffer_pin(struct minirv_buffer *buffer)
+{
+    if (buffer_pointer_is_valid(buffer) == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    spinlock_acquire(&buffer_cache.lock);
+    if (
+        buffer->bound == 0 ||
+        buffer->valid == 0 ||
+        buffer->busy != 1 ||
+        buffer->reference_count != 1U)
+    {
+        spinlock_release(&buffer_cache.lock);
+        return MINIRV_EBUSY;
+    }
+    buffer->pin_count++;
+    spinlock_release(&buffer_cache.lock);
+    return MINIRV_OK;
+}
+
+i32 buffer_unpin(struct minirv_buffer *buffer)
+{
+    if (buffer_pointer_is_valid(buffer) == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    spinlock_acquire(&buffer_cache.lock);
+    if (buffer->pin_count == 0U)
+    {
+        spinlock_release(&buffer_cache.lock);
+        return MINIRV_EINVAL;
+    }
+    buffer->pin_count--;
+    spinlock_release(&buffer_cache.lock);
+    return MINIRV_OK;
+}
+
+i32 buffer_clear_dirty(struct minirv_buffer *buffer)
+{
+    if (buffer_pointer_is_valid(buffer) == 0)
+    {
+        return MINIRV_EINVAL;
+    }
+    spinlock_acquire(&buffer_cache.lock);
+    if (
+        buffer->bound == 0 ||
+        buffer->valid == 0 ||
+        buffer->busy != 1 ||
+        buffer->reference_count != 1U)
+    {
+        spinlock_release(&buffer_cache.lock);
+        return MINIRV_EBUSY;
+    }
+    buffer->dirty = 0;
+    spinlock_release(&buffer_cache.lock);
     return MINIRV_OK;
 }
 
@@ -671,6 +773,16 @@ i32 buffer_cache_flush(void)
             spinlock_release(
                 &buffer_cache.lock);
 
+            continue;
+        }
+
+        if (buffer->pin_count != 0U)
+        {
+            if (final_result == MINIRV_OK)
+            {
+                final_result = MINIRV_EBUSY;
+            }
+            spinlock_release(&buffer_cache.lock);
             continue;
         }
 

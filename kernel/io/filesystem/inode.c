@@ -2,6 +2,7 @@
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
 #include "../buffer_cache/buffer_cache_internal.h"
+#include "../fs_journal/journal_internal.h"
 #include "bitmap_internal.h"
 #include "fs_format.h"
 #include "inode_internal.h"
@@ -236,7 +237,7 @@ static i32 inode_write_disk(
         buffer->data + offset,
         disk_inode,
         sizeof(*disk_inode));
-    result = buffer_mark_dirty(buffer);
+    result = journal_mark_dirty(buffer);
     buffer_release(buffer);
     return result;
 }
@@ -569,7 +570,7 @@ static i32 inode_allocate_zeroed_block(u32 *block_number)
     }
 
     inode_zero(buffer->data, MINIRV_FS_BLOCK_SIZE);
-    result = buffer_mark_dirty(buffer);
+    result = journal_mark_dirty(buffer);
     buffer_release(buffer);
     if (result < 0)
     {
@@ -694,7 +695,7 @@ static i32 inode_map_block(
             return result;
         }
         entries[index] = allocated;
-        result = buffer_mark_dirty(indirect);
+        result = journal_mark_dirty(indirect);
         if (result < 0)
         {
             entries[index] = 0U;
@@ -857,7 +858,7 @@ isize inode_write(
             buffer->data + block_offset,
             input + completed,
             chunk);
-        result = buffer_mark_dirty(buffer);
+        result = journal_mark_dirty(buffer);
         buffer_release(buffer);
         if (result < 0)
         {

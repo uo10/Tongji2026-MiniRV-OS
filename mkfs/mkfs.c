@@ -600,6 +600,7 @@ static struct minirv_superblock build_superblock(
      * Block 1：Superblock
      * Block 2...：inode 区
      * 后面：bitmap 区
+     * 后面：journal 区
      * 剩余：data 区
      */
     superblock.magic = MINIRV_FS_MAGIC;
@@ -621,9 +622,16 @@ static struct minirv_superblock build_superblock(
     superblock.bitmap_blocks =
         bitmap_blocks;
 
-    data_start =
+    superblock.journal_start =
         superblock.bitmap_start +
         superblock.bitmap_blocks;
+
+    superblock.journal_blocks =
+        MINIRV_FS_JOURNAL_BLOCKS;
+
+    data_start =
+        superblock.journal_start +
+        superblock.journal_blocks;
 
     if (data_start >= total_blocks)
     {
@@ -897,6 +905,12 @@ static void print_layout(
     printf(
         "  bitmap blocks  : %u\n",
         superblock->bitmap_blocks);
+    printf(
+        "  journal start  : %u\n",
+        superblock->journal_start);
+    printf(
+        "  journal blocks : %u\n",
+        superblock->journal_blocks);
     printf(
         "  data start     : %u\n",
         superblock->data_start);

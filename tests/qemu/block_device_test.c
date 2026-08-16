@@ -97,7 +97,9 @@ static void verify_superblock(void)
         superblock->format_version != MINIRV_FS_FORMAT_VERSION ||
         superblock->total_blocks != TEST_EXPECTED_BLOCKS ||
         superblock->block_size != MINIRV_FS_BLOCK_SIZE ||
-        superblock->data_start != 16U)
+        superblock->journal_start != 16U ||
+        superblock->journal_blocks != MINIRV_FS_JOURNAL_BLOCKS ||
+        superblock->data_start != 29U)
     {
         test_fail("superblock-fields");
     }
@@ -105,16 +107,23 @@ static void verify_superblock(void)
 
 static void verify_bitmap(void)
 {
+    const struct minirv_superblock *superblock;
     u32 allocated_block;
 
-    if (bitmap_test(16U) != 1)
+    superblock = filesystem_get_superblock();
+    if (superblock == 0)
+    {
+        test_fail("bitmap-superblock");
+    }
+
+    if (bitmap_test(superblock->data_start) != 1)
     {
         test_fail("bitmap-root-used");
     }
 
     if (
         bitmap_alloc(&allocated_block) != MINIRV_OK ||
-        allocated_block != 17U ||
+        allocated_block != superblock->data_start + 1U ||
         bitmap_test(allocated_block) != 1)
     {
         test_fail("bitmap-alloc");
@@ -136,7 +145,10 @@ static void verify_bitmap(void)
 
 static void verify_root_directory(void)
 {
-    if (block_device_read(16U, read_buffer) != MINIRV_OK)
+    if (
+        block_device_read(
+            filesystem_get_superblock()->data_start,
+            read_buffer) != MINIRV_OK)
     {
         test_fail("read-root-directory");
     }

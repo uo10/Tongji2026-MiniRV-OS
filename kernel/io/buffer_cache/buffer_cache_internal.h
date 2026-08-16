@@ -23,6 +23,8 @@ struct minirv_buffer
     i32 valid;
     i32 dirty;
     i32 busy;
+    /* 活跃日志事务固定该块，提交前禁止淘汰或普通写回。 */
+    u32 pin_count;
     /* 独占模型下只能为 0 或 1，并始终与 busy 保持一致。 */
     u32 reference_count;
     struct minirv_buffer *previous;
@@ -69,6 +71,10 @@ struct minirv_buffer_cache_state
 struct minirv_buffer *buffer_read(u32 block_number);
 i32 buffer_mark_dirty(struct minirv_buffer *buffer);
 i32 buffer_write(struct minirv_buffer *buffer);
+i32 buffer_write_pinned(struct minirv_buffer *buffer);
+i32 buffer_pin(struct minirv_buffer *buffer);
+i32 buffer_unpin(struct minirv_buffer *buffer);
+i32 buffer_clear_dirty(struct minirv_buffer *buffer);
 void buffer_release(struct minirv_buffer *buffer);
 i32 buffer_cache_flush(void);
 

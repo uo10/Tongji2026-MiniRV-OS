@@ -19,7 +19,7 @@
 inode 0 保留，inode 1 是根 inode。根 inode 的第一个直接块为块 16，
 其中最初包含两个 32 字节目录项：`.` 和 `..`，二者都指向 inode 1。
 
-默认 bitmap 中块 0–16 标记为占用，块 17–4095 标记为空闲。
+默认 bitmap 中块 0–29 标记为占用，块 30–4095 标记为空闲。
 同一个 bitmap 块能够表示的 4096–8191 号块位于镜像之外，因此也标记为
 占用，防止运行时分配器越过镜像末尾。
 
@@ -27,7 +27,7 @@ Superblock 的实际字段值如下：
 
 ```text
 magic          = 0x4d525646
-format_version = 1
+format_version = 2
 total_blocks   = 4096
 block_size     = 1024
 inode_count    = 200
@@ -35,8 +35,10 @@ inode_start    = 2
 inode_blocks   = 13
 bitmap_start   = 15
 bitmap_blocks  = 1
-data_start     = 16
-data_blocks    = 4080
+journal_start  = 16
+journal_blocks = 13
+data_start     = 29
+data_blocks    = 4067
 ```
 
 ## 2. 测试文件结构
@@ -183,7 +185,7 @@ Host 测试：
 - QEMU 中由内核解析 Superblock、inode、bitmap 和目录项；
 - 子目录和设备文件的 Host 侧预打包；
 - 一级间接块；
-- 日志、崩溃恢复和断电一致性；
+- 真实硬件 cache flush/barrier 和完整 fsck；日志格式与 QEMU 恢复由独立 journal 测试覆盖；
 - 大端 Host；当前 mkfs 会明确拒绝大端宿主机；
 - 接近最大 u32 块数时超大稀疏镜像的实际生成，当前只验证了计算和输入边界；
 - A 的完整 boot、kernel/core 与文件系统镜像的最终内核链接和启动。

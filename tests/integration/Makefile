@@ -17,6 +17,7 @@ RISCV_ARCH_FLAGS := -march=rv64imac_zicsr_zifencei -mabi=lp64 \
 
 COMMON_CFLAGS := -std=c11 -Wall -Wextra -Werror \
 	-I$(ROOT_DIR) \
+	-DMINIRV_JOURNAL_TEST_BYPASS \
 	-include $(ROOT_DIR)/tests/qemu/stubs/kernel_stubs.h \
 	$(RISCV_ARCH_FLAGS) \
 	-ffreestanding \
@@ -29,7 +30,8 @@ COMMON_ASFLAGS := -I$(ROOT_DIR) \
 	-nostdlib
 
 COMMON_HEADERS := $(ROOT_DIR)/tests/qemu/stubs/kernel_stubs.h \
-	$(ROOT_DIR)/kernel/include/api/core/sync.h
+	$(ROOT_DIR)/kernel/include/api/core/sync.h \
+	$(ROOT_DIR)/kernel/io/filesystem/fs_format.h
 
 COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/kernel_stubs.o \
@@ -37,6 +39,7 @@ COMMON_OBJECTS := $(BUILD_DIR)/start.o \
 	$(BUILD_DIR)/console.o \
 	$(BUILD_DIR)/virtio_blk.o \
 	$(BUILD_DIR)/buffer_cache.o \
+	$(BUILD_DIR)/journal.o \
 	$(BUILD_DIR)/superblock.o \
 	$(BUILD_DIR)/bitmap.o \
 	$(BUILD_DIR)/inode.o \
@@ -138,6 +141,10 @@ $(BUILD_DIR)/virtio_blk.o: $(ROOT_DIR)/kernel/io/block/virtio_blk.c $(COMMON_HEA
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 
 $(BUILD_DIR)/buffer_cache.o: $(ROOT_DIR)/kernel/io/buffer_cache/buffer_cache.c \
+		$(COMMON_HEADERS) | $(BUILD_DIR)
+	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
+
+$(BUILD_DIR)/journal.o: $(ROOT_DIR)/kernel/io/fs_journal/journal.c \
 		$(COMMON_HEADERS) | $(BUILD_DIR)
 	$(RISCV_CC) $(COMMON_CFLAGS) -c -o $@ $<
 

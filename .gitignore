@@ -27,3 +27,6 @@ Thumbs.db
 
 # Local development journal (never commit)
 LOG.md
+
+# Local manual acceptance guide (never commit)
+/AB_SYSTEM_MANUAL_TEST.md

@@ -2,6 +2,7 @@
 #include "../../include/base/error.h"
 #include "../../include/base/types.h"
 #include "../buffer_cache/buffer_cache_internal.h"
+#include "../fs_journal/journal_internal.h"
 #include "bitmap_internal.h"
 #include "fs_format.h"
 #include "superblock_internal.h"
@@ -100,9 +101,19 @@ static i32 validate_superblock(
     }
 
     if (
-        superblock->data_start !=
+        superblock->journal_start !=
         (u64)superblock->bitmap_start +
             (u64)superblock->bitmap_blocks)
+    {
+        return MINIRV_EINVAL;
+    }
+
+    if (
+        superblock->journal_blocks !=
+            MINIRV_FS_JOURNAL_BLOCKS ||
+        superblock->data_start !=
+            (u64)superblock->journal_start +
+                (u64)superblock->journal_blocks)
     {
         return MINIRV_EINVAL;
     }
@@ -193,6 +204,12 @@ i32 filesystem_init_early(void)
     i32 result;
 
     result = filesystem_load_superblock();
+    if (result < 0)
+    {
+        return result;
+    }
+
+    result = journal_system_init(&loaded_superblock);
     if (result < 0)
     {
         return result;

@@ -45,7 +45,7 @@
 - 支持 12 个直接块和 256 个一级间接块，最大文件大小为 274432 字节。
 - 支持磁盘 inode 分配、引用、按偏移读写、截断、块回收和显式写回。
 - 当前不提供稀疏写入；写偏移只能位于文件内部或文件末尾。
-- 日志仍由后续独立分支实现。
+- 文件写入的数据块、inode 和 bitmap 更新由 B 私有 redo journal 统一提交。
 
 ## 当前目录项引擎
 
@@ -71,5 +71,5 @@
 - 支持普通 inode 文件、控制台对象和 512 字节 pipe 环形缓冲区。
 - `vfs_open_kernel` 只接受绝对路径和普通文件；`vfs_read_at` 不改变顺序偏移。
 - namespace 层实现 open、create/truncate、mkdir、unlink 和目录解析。
-- namespace 睡眠锁提供运行时串行化；无日志阶段不保证断电事务原子性。
+- namespace 睡眠锁提供运行时串行化；create/truncate、mkdir 和 unlink 通过 redo journal 提交。
 - `unlink` 支持普通文件和空目录，打开文件或被引用目录返回 `EBUSY`。

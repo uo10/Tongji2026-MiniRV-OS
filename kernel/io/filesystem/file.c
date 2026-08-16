@@ -3,6 +3,7 @@
 #include "../../include/base/types.h"
 #include "../buffer_cache/buffer_cache_internal.h"
 #include "../console/console_internal.h"
+#include "../fs_journal/journal_internal.h"
 #include "file_internal.h"
 #include "fs_format.h"
 #include "inode_internal.h"
@@ -370,7 +371,7 @@ isize vfs_file_read(
     return result;
 }
 
-isize vfs_file_write(
+static isize vfs_file_write_impl(
     struct vfs_file *file,
     const void *buffer,
     usize length)
@@ -425,6 +426,36 @@ isize vfs_file_write(
     }
     sleeplock_release(&file->io_lock);
     return result;
+}
+
+isize vfs_file_write(
+    struct vfs_file *file,
+    const void *buffer,
+    usize length)
+{
+    isize result;
+    i32 status;
+
+    if (
+        file_pointer_is_valid(file) == 0 ||
+        file->kind != MINIRV_FILE_INODE)
+    {
+        return vfs_file_write_impl(file, buffer, length);
+    }
+
+    status = journal_begin();
+    if (status < 0)
+    {
+        return status;
+    }
+    result = vfs_file_write_impl(file, buffer, length);
+    if (result < 0)
+    {
+        status = journal_abort();
+        return status < 0 ? status : result;
+    }
+    status = journal_commit();
+    return status < 0 ? status : result;
 }
 
 i32 vfs_file_stat(

@@ -26,9 +26,9 @@ process_io 锁
         ↓
 file 引用锁
         ↓
-file I/O 睡眠锁
+文件系统 journal 睡眠锁
         ↓
-文件系统 namespace 睡眠锁
+file I/O 睡眠锁 / 文件系统 namespace 睡眠锁
         ↓
 inode 锁
         ↓
@@ -39,8 +39,10 @@ buffer cache 锁
 
 - `process_io` 锁内只摘取或安装引用，不执行文件关闭、磁盘 I/O 或用户复制。
 - file 引用锁只保护引用计数和槽位状态，不得跨睡眠持有。
+- journal 睡眠锁串行化写事务；事务入口必须在获取 file I/O、namespace 或 inode 锁前获取它。
 - file I/O 睡眠锁保护共享顺序偏移；`vfs_read_at` 不使用顺序偏移。
-- namespace 睡眠锁串行化路径查找后的创建、删除和链接数修改，不提供断电事务保证。
+- namespace 睡眠锁串行化路径查找后的创建、删除和链接数修改；持久化原子性由 journal 提供。
+- journal commit 在持有 journal 锁时按 `payload → commit header → home blocks → clear header` 顺序执行块 I/O。
 
 ## 用户复制
 
