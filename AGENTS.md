@@ -24,11 +24,41 @@
 - 双方共享基础类型、错误码和常量放在 `kernel/include/base/`。
 - 用户 ABI 放在 `user/include/`。
 
-## 当前阶段限制
+## 当前阶段：Web 可视化
 
-- 当前进入 A/B 运行时集成阶段；双方已完成的私有实现必须原样保留并通过公共接口连接。
-- 集成分支只解决公共契约、构建和跨模块依赖，不在共享文件中偷渡 `fork`、`exec` 或文件系统功能实现。
-- B 的过渡测试桩不得进入生产构建；A 的生产实现不得直接包含 B 私有头文件，反之亦然。
-- 文件系统日志和崩溃恢复仍后置到独立 `feat/b-fs-journal` 分支。
-- 不创建前端、Host Bridge、`demo-server/` 或 `web/`。
+- 本阶段以 `feat/b-fs-journal` 为开发基线，允许新增 `demo-server/` 和 `web/`。
+- Web 展示的数据必须来自真实运行的 QEMU/MiniRV-OS；Host Bridge 只能采集、转发和整理真实数据。
+- 不允许伪造、硬编码或在 Host 侧推演进程、内存、文件系统和系统调用数据。
+- 不允许修改 Shell 的命令解析与执行逻辑。
+- 不允许绕过或改变 `/init → /sh → fork/exec → syscall → FS` 生产链路。
+- 内核修改仅限增加只读 observability/event 埋点；埋点不得改变调度、内存、进程、syscall、文件系统或设备 I/O 的原有语义。
+- A/B 已完成的私有实现必须原样保留并通过公共接口连接；A 的生产实现不得直接包含 B 私有头文件，反之亦然。
+- B 的过渡测试桩不得进入生产构建；Web 和 Host Bridge 也不得成为生产内核、用户程序或文件系统镜像的构建依赖。
 - 不直接合并到 `main`。
+
+## Web 阶段建议目录结构
+
+```text
+demo-server/
+├── src/
+│   ├── qemu/           # QEMU 进程与串口连接
+│   ├── observability/  # 真实事件的解析、校验与只读状态投影
+│   └── api/            # 面向 Web 的只读 HTTP/WebSocket 接口
+└── tests/              # Host Bridge 协议与真实数据回放测试
+web/
+├── src/
+│   ├── api/            # demo-server 客户端
+│   ├── views/          # 进程、内存、文件系统、syscall 可视化
+│   └── components/     # 无 OS 语义的通用展示组件
+└── tests/              # 前端展示与协议兼容性测试
+docs/
+└── web-observability.md # 事件格式、字段语义与数据来源说明
+```
+
+## Web 阶段模块边界
+
+- `kernel/` 只产生真实、只读事件；不得依赖 `demo-server/` 或 `web/`。
+- `demo-server/` 是 QEMU/MiniRV-OS 与浏览器之间的 Host Bridge，负责启动或连接真实 QEMU、采集串口/事件、校验协议并提供只读接口；不得实现或替代任何内核、Shell、syscall 或文件系统语义。
+- `web/` 只依赖 `demo-server/` 的只读接口并负责展示；不得直接读取或修改镜像，不得自行生成 OS 状态。
+- 事件公共契约应记录在公共文档中；涉及内核公共头文件、用户 ABI 或顶层构建接口的修改，仍须遵守公共接口分支和目录所有权规则。
+- 依赖方向固定为 `kernel/QEMU → demo-server → web`，观测链路故障不得反向影响 MiniRV-OS 的正常启动和执行。
