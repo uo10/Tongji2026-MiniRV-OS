@@ -77,6 +77,14 @@ export class QemuManager extends EventEmitter {
     return { ...this.snapshot };
   }
 
+  getProjectRoot(): string {
+    return this.projectRoot;
+  }
+
+  getFilesystemPath(): string {
+    return this.filesystemPath;
+  }
+
   getLaunchSpec(): QemuLaunchSpec {
     return {
       executable: this.executable,

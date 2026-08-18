@@ -665,10 +665,12 @@ $(BUILD_DIR)/entry.o: entry.S include/boot_config.h | $(BUILD_DIR)
 	$(CC) $(ASFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
+		include/observability.h \
 		../kernel/core/arch/riscv/csr.h \
 		../kernel/core/interrupt/interrupt_internal.h \
 		../kernel/core/klog/klog_internal.h \
 		../kernel/core/process/exec_internal.h \
+		../kernel/core/scheduler/scheduler_internal.h \
 		../kernel/core/sync/sync_internal.h \
 		../kernel/core/trap/user_trap_internal.h \
 		../kernel/core/vm/vm_internal.h \
@@ -681,6 +683,15 @@ $(BUILD_DIR)/kernel_main.o: kernel_main.c include/boot_config.h \
 		../kernel/include/api/io/file_syscalls.h \
 		../kernel/include/api/io/storage.h \
 		../kernel/include/base/error.h | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(BUILD_DIR)/observability.o: observability.c \
+		include/observability.h include/boot_config.h \
+		../kernel/core/interrupt/interrupt_internal.h \
+		../kernel/core/klog/klog_internal.h \
+		../kernel/core/process/process_internal.h \
+		../kernel/include/api/core/memory.h \
+		../kernel/include/base/types.h | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 $(BUILD_DIR)/klog.o: ../kernel/core/klog/klog.c \
@@ -1951,6 +1962,7 @@ $(BUILD_DIR)/scheduler_returned_entry.o: \
 		-DMINIRV_SCHEDULER_TEST_RETURNED_ENTRY -c $< -o $@
 
 $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
+		$(BUILD_DIR)/observability.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
 		$(BUILD_DIR)/klog.o \
@@ -1968,6 +1980,7 @@ $(PRODUCTION_ELF): $(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
 		linker.ld
 	$(CC) $(LDFLAGS) -Wl,-Map,$(@:.elf=.map) \
 		$(BUILD_DIR)/entry.o $(BUILD_DIR)/kernel_main.o \
+		$(BUILD_DIR)/observability.o \
 		$(BUILD_DIR)/memory.o $(BUILD_DIR)/vm.o \
 		$(BUILD_DIR)/spinlock.o $(BUILD_DIR)/sleeplock.o \
 		$(BUILD_DIR)/klog.o \

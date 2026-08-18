@@ -1160,6 +1160,43 @@ u32 process_count_state(enum process_state state)
   return count;
 }
 
+u32 process_observation_snapshot(
+    struct process_observation *observations,
+    u32 capacity)
+{
+  u32 count = 0;
+  u32 index;
+
+  require_initialized();
+  if (observations == (struct process_observation *)0 ||
+      capacity == 0) {
+    return 0;
+  }
+
+  for (index = 0;
+       index < MINIRV_PROCESS_TABLE_CAPACITY &&
+       count < capacity;
+       ++index) {
+    struct process *process = &process_table[index];
+
+    spinlock_acquire(&process->lock);
+    if (process->state == PROCESS_RUNNABLE ||
+        process->state == PROCESS_RUNNING ||
+        process->state == PROCESS_SLEEPING ||
+        process->state == PROCESS_ZOMBIE) {
+      observations[count].id = process->id;
+      observations[count].parent_id = process->parent_id;
+      observations[count].state = process->state;
+      observations[count].running_hart =
+          process->running_hart;
+      ++count;
+    }
+    spinlock_release(&process->lock);
+  }
+
+  return count;
+}
+
 void process_scheduler_prepare(
     struct process *process,
     vaddr_t initial_program_counter,

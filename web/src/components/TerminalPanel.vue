@@ -6,6 +6,8 @@ import "@xterm/xterm/css/xterm.css";
 
 import { BridgeSocket, type QemuStatus } from "../services/websocket";
 
+const props = defineProps<{ bridge: BridgeSocket }>();
+
 const terminalElement = ref<HTMLElement | null>(null);
 const connected = ref(false);
 const qemuStatus = ref<QemuStatus>("stopped");
@@ -14,9 +16,7 @@ const processDetail = ref("");
 let terminal: Terminal | null = null;
 let fitAddon: FitAddon | null = null;
 let resizeObserver: ResizeObserver | null = null;
-let bridge: BridgeSocket | null = null;
-let disposeMessageListener: (() => void) | null = null;
-let disposeConnectionListener: (() => void) | null = null;
+const disposeListeners: Array<() => void> = [];
 let disposeTerminalInput: (() => void) | null = null;
 
 const canStart = computed(
@@ -64,35 +64,32 @@ onMounted(() => {
   fitAddon.fit();
   terminal.writeln("\x1b[2mConnecting to MiniRV-OS Host Bridge…\x1b[0m");
 
-  bridge = new BridgeSocket();
-  disposeConnectionListener = bridge.onConnection((value) => {
-    connected.value = value;
-    if (!value) processDetail.value = "bridge offline";
-  });
-  disposeMessageListener = bridge.onMessage((message) => {
-    if (message.type === "terminal.output") {
-      terminal?.write(message.data);
-      return;
+  disposeListeners.push(props.bridge.on("connection", (event) => {
+    connected.value = event.connected;
+    if (!event.connected) {
+      processDetail.value = `bridge offline · retry ${event.reconnectAttempt}`;
+      terminal?.writeln("\r\n\x1b[33m[Host Bridge] Connection lost; retrying…\x1b[0m");
     }
-    if (message.type === "qemu.status") {
-      qemuStatus.value = message.status;
-      processDetail.value = message.pid
+  }));
+  disposeListeners.push(props.bridge.on("terminal", (message) => terminal?.write(message.data)));
+  disposeListeners.push(props.bridge.on("qemu", (message) => {
+    qemuStatus.value = message.status;
+    processDetail.value = message.pid
         ? `pid ${message.pid}`
         : message.status === "exited"
           ? `exit ${message.exitCode ?? "?"}${message.signal ? ` / ${message.signal}` : ""}`
           : "";
-      if (message.status === "exited") {
-        terminal?.writeln("\r\n\x1b[31m[Host Bridge] QEMU exited unexpectedly.\x1b[0m");
-      }
-      return;
+    if (message.status === "exited") {
+      terminal?.writeln("\r\n\x1b[31m[Host Bridge] QEMU exited unexpectedly.\x1b[0m");
     }
+  }));
+  disposeListeners.push(props.bridge.on("error", (message) => {
     terminal?.writeln(`\r\n\x1b[31m[Host Bridge] ${message.message}\x1b[0m`);
-  });
+  }));
   const inputDisposable = terminal.onData((data) => {
-    if (qemuStatus.value === "running") bridge?.sendInput(data);
+    if (qemuStatus.value === "running") props.bridge.sendInput(data);
   });
   disposeTerminalInput = () => inputDisposable.dispose();
-  bridge.connect();
 
   resizeObserver = new ResizeObserver(() => fitAddon?.fit());
   resizeObserver.observe(terminalElement.value);
@@ -101,25 +98,23 @@ onMounted(() => {
 onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   disposeTerminalInput?.();
-  disposeMessageListener?.();
-  disposeConnectionListener?.();
-  bridge?.dispose();
+  disposeListeners.forEach((dispose) => dispose());
   terminal?.dispose();
 });
 
 function start(): void {
   terminal?.clear();
-  bridge?.start();
+  props.bridge.start();
   terminal?.focus();
 }
 
 function stop(): void {
-  bridge?.stop();
+  props.bridge.stop();
 }
 
 function restart(): void {
   terminal?.clear();
-  bridge?.restart();
+  props.bridge.restart();
   terminal?.focus();
 }
 </script>

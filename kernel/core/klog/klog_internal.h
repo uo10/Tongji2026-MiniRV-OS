@@ -24,6 +24,10 @@ void klog_vlog(enum klog_level level,
                const char *format,
                va_list arguments);
 
+/* 生产观测事件使用独立行，不添加普通日志级别前缀。 */
+__attribute__((format(printf, 1, 2)))
+void klog_event(const char *format, ...);
+
 __attribute__((noreturn, format(printf, 1, 2)))
 void panic(const char *format, ...);
 

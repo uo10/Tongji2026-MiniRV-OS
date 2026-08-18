@@ -10,6 +10,12 @@ test("accepts lifecycle actions and opaque terminal input", () => {
     type: "terminal.input",
     data: "echo hello\r",
   });
+  assert.deepEqual(parseClientMessage('{"type":"fs.refresh"}'), { type: "fs.refresh" });
+  assert.deepEqual(parseClientMessage('{"type":"state.refresh"}'), { type: "state.refresh" });
+  assert.deepEqual(parseClientMessage('{"type":"fs.read","inode":7}'), {
+    type: "fs.read",
+    inode: 7,
+  });
 });
 
 test("rejects unknown commands and oversized terminal input", () => {
@@ -17,6 +23,7 @@ test("rejects unknown commands and oversized terminal input", () => {
   assert.throws(() =>
     parseClientMessage(JSON.stringify({ type: "terminal.input", data: "x".repeat(4097) })),
   );
+  assert.throws(() => parseClientMessage('{"type":"fs.read","inode":0}'));
 });
 
 test("QEMU launch arguments match the production make qemu path", () => {
@@ -42,4 +49,6 @@ test("QEMU launch arguments match the production make qemu path", () => {
       "-no-reboot",
     ],
   });
+  assert.equal(manager.getProjectRoot(), "/repo");
+  assert.equal(manager.getFilesystemPath(), "/repo/fs.img");
 });

@@ -1,9 +1,12 @@
 #include "include/boot_config.h"
+#include "include/observability.h"
 #include "../kernel/core/arch/riscv/csr.h"
 #include "../kernel/core/interrupt/interrupt_internal.h"
 #include "../kernel/core/klog/klog_internal.h"
 #include "../kernel/core/process/exec_internal.h"
+#include "../kernel/core/scheduler/scheduler_internal.h"
 #include "../kernel/core/sync/sync_internal.h"
+#include "../kernel/core/syscall/syscall_internal.h"
 #include "../kernel/core/trap/user_trap_internal.h"
 #include "../kernel/core/vm/vm_internal.h"
 #include "../kernel/include/api/core/process.h"
@@ -30,25 +33,33 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     boot_primary_device_tree = device_tree_address;
     uart_init_early();
     klog_system_init(KLOG_LEVEL_INFO);
+    boot_observability_system_init();
+    boot_observability_emit_stage("boot");
     klog_log(
         KLOG_LEVEL_INFO,
         "MiniRV-OS boot hart=%llu dtb=%p",
         (unsigned long long)hart_id,
         (void *)(vaddr_t)device_tree_address);
     memory_system_init();
+    boot_observability_emit_stage("memory");
     vm_system_init();
+    boot_observability_emit_stage("vm");
     interrupt_system_init();
     interrupt_register_source_handler(
         MINIRV_PLIC_SOURCE_UART,
         uart_handle_interrupt);
     process_system_init();
+    boot_observability_emit_stage("process");
     scheduler_system_init();
     trap_system_init();
     syscall_system_init();
+    syscall_register_observer(
+        boot_observability_emit_syscall);
     if (process_syscalls_register() != MINIRV_OK) {
       panic("process syscall registration failed");
     }
     trap_user_system_init();
+    boot_observability_emit_stage("interrupt_trap");
     klog_log(KLOG_LEVEL_INFO,
              "A core services initialized");
     console_system_init();
@@ -61,12 +72,14 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
     if (filesystem_init_early() != MINIRV_OK) {
       panic("early filesystem initialization failed");
     }
+    boot_observability_emit_stage("filesystem");
     if (file_syscalls_register() != MINIRV_OK) {
       panic("file syscall registration failed");
     }
     klog_log(KLOG_LEVEL_INFO,
              "B I/O services initialized");
     process_create_first_user();
+    boot_observability_emit_stage("first_user");
     klog_log(KLOG_LEVEL_INFO,
              "first user process published");
     riscv_memory_fence();
@@ -91,6 +104,10 @@ void kernel_main(u64 hart_id, paddr_t device_tree_address)
   }
 
   riscv_memory_fence();
+  if (hart_id == 0) {
+    scheduler_register_idle_observer(
+        boot_observability_poll_system);
+  }
   scheduler_run();
 
   for (;;) {

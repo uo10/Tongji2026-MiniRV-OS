@@ -23,6 +23,7 @@
 - `entry.S`：内核入口、启动栈、BSS 清零、多 hart 屏障和 M Mode 初始化。
 - `linker.ld`：QEMU virt 上从 `0x80000000` 加载的 RV64 ELF 布局。
 - `kernel_main.c`：进入 S Mode 后的 A/B 公共初始化编排、首次用户进程创建和 hart 在线状态。
+- `observability.c`：只读启动阶段和真实系统计数事件，不参与启动、Trap 或调度控制。
 - `include/boot_config.h`：A 私有的启动地址、栈大小和 hart 数量配置。
 - `Makefile`：A 模块测试入口，并将 A 核心对象与 B 的生产对象链接为统一内核镜像。
 - `../kernel/core/klog/klog.c`：在 UART 早期初始化后提供启动日志、级别过滤和 panic 诊断。

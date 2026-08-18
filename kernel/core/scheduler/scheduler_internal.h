@@ -9,11 +9,16 @@ struct spinlock;
 typedef void *(*scheduler_context_suspend_hook_t)(void);
 typedef void (*scheduler_context_resume_hook_t)(void *context);
 typedef void (*scheduler_context_discard_hook_t)(void);
+typedef void (*scheduler_idle_observer_t)(void);
 
 void scheduler_register_context_hooks(
     scheduler_context_suspend_hook_t suspend_hook,
     scheduler_context_resume_hook_t resume_hook,
     scheduler_context_discard_hook_t discard_hook);
+
+/* 仅在调度器空闲并由真实中断唤醒后调用，不参与调度决策。 */
+void scheduler_register_idle_observer(
+    scheduler_idle_observer_t observer);
 
 void scheduler_prepare_process(
     struct process *process,

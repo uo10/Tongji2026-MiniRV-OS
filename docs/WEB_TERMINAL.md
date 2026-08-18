@@ -18,6 +18,10 @@ Host Bridge 不解析命令，也不构造操作系统状态。浏览器输入�
 QEMU stdin；QEMU stdout/stderr 作为不透明输出发送到浏览器。文件系统变化只能由
 MiniRV-OS 内的真实命令通过 syscall 和 VirtIO 块设备完成。
 
+合法的 UART observability 帧由 Host Bridge 从普通 Terminal 输出中分离，分别发送
+给 SystemStatus 和 BootTimeline。事件格式、真实性来源和防伪帧见
+[`web-observability.md`](web-observability.md)。
+
 ## 启动
 
 先构建真实生产制品并安装两个独立 Node 项目的依赖：
@@ -49,6 +53,8 @@ make kernel fs-image
 
 - `qemu.status`：`stopped/starting/running/stopping/exited` 和退出信息。
 - `terminal.output`：QEMU `stdout/stderr` 原始文本。
+- `boot.stage`：内核或生产 `/sh` 已真实到达的启动阶段。
+- `system.status`：真实 CPU、tick、进程表和物理页统计。
 - `error`：Host Bridge 请求或 QEMU 进程错误。
 
 ## 验证
@@ -62,4 +68,5 @@ make test-system-integration CPUS=1
 ```
 
 真实 QEMU 集成测试通过 WebSocket 逐条输入验收命令，等待真实 Shell 提示符和输出，
-不调用 Shell parser，也不读取镜像来合成结果。
+并验证全部启动阶段、持续增长的 tick 和页数守恒；不调用 Shell parser，也不读取
+镜像来合成结果。

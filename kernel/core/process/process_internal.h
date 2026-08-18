@@ -20,6 +20,13 @@ enum process_state {
   PROCESS_REAPING
 };
 
+struct process_observation {
+  process_id_t id;
+  process_id_t parent_id;
+  enum process_state state;
+  u32 running_hart;
+};
+
 typedef void (*process_io_destructor_t)(
     struct process_io *io);
 
@@ -87,6 +94,9 @@ vaddr_t process_kernel_stack_top(
 
 u32 process_table_capacity(void);
 u32 process_count_state(enum process_state state);
+u32 process_observation_snapshot(
+    struct process_observation *observations,
+    u32 capacity);
 
 void process_scheduler_prepare(
     struct process *process,

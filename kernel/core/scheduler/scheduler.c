@@ -28,6 +28,7 @@ static scheduler_context_resume_hook_t
     scheduler_resume_hook;
 static scheduler_context_discard_hook_t
     scheduler_discard_hook;
+static scheduler_idle_observer_t scheduler_idle_observer;
 
 __attribute__((noreturn))
 static void scheduler_fail_stop(void)
@@ -168,6 +169,8 @@ void scheduler_system_init(void)
       (scheduler_context_resume_hook_t)0;
   scheduler_discard_hook =
       (scheduler_context_discard_hook_t)0;
+  scheduler_idle_observer =
+      (scheduler_idle_observer_t)0;
 
   riscv_memory_fence();
   scheduler_initialized = 1;
@@ -199,6 +202,27 @@ void scheduler_register_context_hooks(
   scheduler_suspend_hook = suspend_hook;
   scheduler_resume_hook = resume_hook;
   scheduler_discard_hook = discard_hook;
+  riscv_memory_fence();
+}
+
+void scheduler_register_idle_observer(
+    scheduler_idle_observer_t observer)
+{
+  struct scheduler_cpu_state *cpu =
+      require_current_cpu();
+
+  if (current_hart_id() != 0 ||
+      cpu->dispatching != 0 ||
+      process_current() != (struct process *)0 ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0 ||
+      observer == (scheduler_idle_observer_t)0 ||
+      scheduler_idle_observer !=
+          (scheduler_idle_observer_t)0) {
+    scheduler_fail_stop();
+  }
+
+  scheduler_idle_observer = observer;
   riscv_memory_fence();
 }
 
@@ -272,6 +296,11 @@ void scheduler_run(void)
         scheduler_fail_stop();
       }
       riscv_wait_for_interrupt();
+      if (current_hart_id() == 0 &&
+          scheduler_idle_observer !=
+              (scheduler_idle_observer_t)0) {
+        scheduler_idle_observer();
+      }
     }
   }
 }

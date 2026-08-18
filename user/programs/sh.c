@@ -345,6 +345,8 @@ int main(void)
     struct shell_pipeline pipeline;
     int status;
 
+    (void)minirv_puts(
+        1, "\036@@EVENT {\"type\":\"boot\",\"stage\":\"shell\"}\037");
     (void)minirv_put_line(1, "MiniRV-OS shell");
     for (;;)
     {

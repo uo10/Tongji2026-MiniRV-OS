@@ -1,3 +1,10 @@
+import type {
+  BootStage,
+  ProcessObservation,
+  SyscallPhase,
+} from "../observability/UartEventParser.js";
+import type { FsEntryDetail, FsImageSnapshot } from "../fs/FsImageReader.js";
+
 export type QemuStatus =
   | "stopped"
   | "starting"
@@ -9,6 +16,9 @@ export type ClientMessage =
   | { type: "qemu.start" }
   | { type: "qemu.stop" }
   | { type: "qemu.restart" }
+  | { type: "state.refresh" }
+  | { type: "fs.refresh" }
+  | { type: "fs.read"; inode: number }
   | { type: "terminal.input"; data: string };
 
 export type ServerMessage =
@@ -24,12 +34,37 @@ export type ServerMessage =
       stream: "stdout" | "stderr";
       data: string;
     }
+  | { type: "boot.stage"; stage: BootStage }
+  | {
+      type: "system.status";
+      cpus: number;
+      ticks: number;
+      processes: number;
+      totalPages: number;
+      freePages: number;
+      usedPages: number;
+    }
+  | { type: "process.snapshot"; tick: number; processes: ProcessObservation[] }
+  | {
+      type: "syscall.trace";
+      phase: SyscallPhase;
+      pid: number;
+      id: number;
+      name: string;
+      ret?: number;
+      tick: number;
+    }
+  | { type: "fs.snapshot"; snapshot: FsImageSnapshot }
+  | { type: "fs.entry"; entry: FsEntryDetail }
+  | { type: "fs.error"; code: "busy" | "invalid_image"; message: string }
   | { type: "error"; code: string; message: string };
 
 const actionTypes = new Set([
   "qemu.start",
   "qemu.stop",
   "qemu.restart",
+  "state.refresh",
+  "fs.refresh",
 ]);
 
 export function parseClientMessage(raw: string): ClientMessage {
@@ -62,6 +97,13 @@ export function parseClientMessage(raw: string): ClientMessage {
       throw new Error("terminal.input data exceeds 4096 characters");
     }
     return { type: "terminal.input", data: candidate.data };
+  }
+
+  if (candidate.type === "fs.read") {
+    if (!Number.isSafeInteger(candidate.inode) || (candidate.inode as number) <= 0) {
+      throw new Error("fs.read inode must be a positive integer");
+    }
+    return { type: "fs.read", inode: candidate.inode as number };
   }
 
   throw new Error(`unsupported message type: ${candidate.type}`);

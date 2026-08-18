@@ -339,6 +339,28 @@ void klog_log(enum klog_level level,
 }
 
 KLOG_PUBLIC
+void klog_event(const char *format, ...)
+{
+  va_list arguments;
+
+  if (klog_initialized == 0 ||
+      format == (const char *)0 ||
+      spinlock_held_count() != 0 ||
+      interrupt_disable_depth() != 0) {
+    panic("invalid observability event write");
+  }
+
+  va_start(arguments, format);
+  spinlock_acquire(&klog_lock);
+  put_character(0x1e);
+  put_string("@@EVENT ");
+  put_formatted(format, arguments);
+  put_character(0x1f);
+  spinlock_release(&klog_lock);
+  va_end(arguments);
+}
+
+KLOG_PUBLIC
 __attribute__((noreturn, format(printf, 1, 2)))
 void panic(const char *format, ...)
 {

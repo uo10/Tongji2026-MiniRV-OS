@@ -19,6 +19,7 @@ static volatile u32 syscall_initialized;
 static struct spinlock syscall_table_lock;
 static syscall_handler_t
     syscall_handlers[MINIRV_MAX_SYSCALLS];
+static syscall_observer_t syscall_observer;
 static struct syscall_cpu_state
     syscall_cpu_states[MINIRV_BOOT_MAX_HARTS];
 
@@ -97,9 +98,17 @@ void syscall_system_init(void)
   for (index = 0; index < MINIRV_MAX_SYSCALLS; ++index) {
     syscall_handlers[index] = (syscall_handler_t)0;
   }
+  syscall_observer = (syscall_observer_t)0;
 
   riscv_memory_fence();
   syscall_initialized = 1;
+}
+
+void syscall_register_observer(syscall_observer_t observer)
+{
+  require_initialized();
+  syscall_observer = observer;
+  riscv_memory_fence();
 }
 
 SYSCALL_PUBLIC
@@ -292,6 +301,11 @@ void syscall_dispatch(void)
     handler = syscall_handlers[context->syscall_id];
     spinlock_release(&syscall_table_lock);
   }
+  if (syscall_observer != (syscall_observer_t)0) {
+    syscall_observer(context->syscall_id,
+                     0,
+                     MINIRV_ENOSYS);
+  }
 
   if (handler != (syscall_handler_t)0) {
     return_value = handler();
@@ -309,6 +323,12 @@ void syscall_dispatch(void)
   context->dispatching = 0;
   riscv_memory_fence();
   interrupt_pop_restore();
+
+  if (syscall_observer != (syscall_observer_t)0) {
+    syscall_observer(context->syscall_id,
+                     1,
+                     return_value);
+  }
 }
 
 SYSCALL_PUBLIC

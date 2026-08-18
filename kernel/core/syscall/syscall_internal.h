@@ -8,6 +8,11 @@
 
 struct address_space;
 
+typedef void (*syscall_observer_t)(
+    u64 syscall_id,
+    int completed,
+    i64 return_value);
+
 struct syscall_context {
   u64 arguments[MINIRV_SYSCALL_ARGUMENT_COUNT];
   u64 syscall_id;
@@ -24,5 +29,6 @@ void syscall_context_resume(struct syscall_context *context);
 void syscall_context_discard(void);
 void syscall_context_end(void);
 int syscall_context_system_ready(void);
+void syscall_register_observer(syscall_observer_t observer);
 
 #endif
