@@ -30,4 +30,33 @@ ISA、ABI 和 freestanding 规则构建，`check-integration` 验证跨模块符
 测试替身只保留在 B 的独立 Host/QEMU 测试中，不进入生产组件构建。当前生产链路已
 完成 `Kernel -> PID 1 -> exec("/init") -> fork -> exec("/sh") -> Shell`，并通过真实
 VirtIO `fs.img` 提供目录、文件、管道与重定向。B 的固定容量物理块级 redo journal
-在挂载早期完成崩溃恢复；可视化前端仍属于后续阶段。
+在挂载早期完成崩溃恢复；当前 Web 分支在该生产系统之上叠加下述独立展示层。
+
+## Web 可视化层
+
+Web 可视化是生产系统之外的只读展示层，依赖方向固定为：
+
+```text
+Browser（Vue 3 + xterm.js）
+    ↕ WebSocket
+Host Bridge（Node.js + TypeScript）
+    ↕ child_process stdin/stdout
+QEMU（现有生产启动参数）
+    ↕ UART
+MiniRV-OS（/init → /sh → fork/exec → syscall → FS）
+```
+
+- `boot/observability.c` 在已有初始化完成点和真实 syscall/process/memory 路径旁产生
+  只读事件；事件不参与初始化、调度、trap、系统调用返回值或文件系统决策。
+- `demo-server/` 只负责 QEMU 生命周期、UART 字节转发、事件校验与当前状态投影。
+  普通 UART 文本原样进入 Terminal；合法的 `@@EVENT` 帧按类型分发。
+- `demo-server/src/fs/FsImageReader.ts` 根据仓库当前 `fs_format.h` 只读解析 QEMU 使用
+  的同一个 `fs.img`。它不写 inode/bitmap，不清理或重放 journal，并在镜像状态不稳
+  定时拒绝给出快照。
+- `web/` 的六个区域只消费统一 WebSocket dispatcher 的真实消息。首次连接、重连和
+  页面刷新都会重新请求 Host/QEMU 当前状态及最新磁盘快照；Terminal 历史不会伪造
+  或重放。
+
+Web 页面不是操作系统模拟器。所有终端、进程、内存、系统调用和文件系统信息均来自
+真实运行的 MiniRV-OS/QEMU 或其真实 `fs.img`。Web 故障不会反向改变 Shell 命令
+执行、`fork/exec/wait`、调度、syscall 或文件系统语义。

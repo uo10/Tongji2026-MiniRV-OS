@@ -43,3 +43,35 @@ Week 4 基线已完成三轮完整回归。在 `feat/b-fs-journal` 上，文件�
 
 当前日志实现仍以 QEMU 同步 VirtIO 请求的完成顺序为保证边界，尚未提供真实硬件
 flush/barrier；Web 与 Host Bridge 不属于本阶段。
+
+## Web 可视化
+
+上一段保留的是 `feat/b-fs-journal` 基线的阶段边界；当前 `feat/b-Web_server` 在该
+生产基线之上增加独立展示层。
+
+`demo-server/` 提供 Node.js + TypeScript Host Bridge，`web/` 提供 Vue 3、Vite 和
+xterm.js 六区域页面。启动方式如下：
+
+```text
+make kernel fs-image
+npm run dev --prefix demo-server
+npm run dev --prefix web -- --host 127.0.0.1
+```
+
+浏览器访问 `http://127.0.0.1:5173` 后，可启动、停止或重启真实 QEMU，并查看
+System Status、Terminal、Boot Timeline、Process Monitor、File System Browser 和
+Syscall Trace。完整答辩流程见 `docs/Web-test.md`。
+
+```text
+Browser
+    ↕ WebSocket
+Host Bridge
+    ↕ stdin/stdout
+QEMU
+    ↕ UART
+MiniRV-OS
+```
+
+Web 页面不是操作系统模拟器。所有终端、进程、内存、系统调用和文件系统信息均来自
+真实运行的 MiniRV-OS/QEMU 或该 QEMU 使用的真实 `fs.img`；前端和 Host Bridge
+不实现 Shell 命令或操作系统语义。

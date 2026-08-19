@@ -33,6 +33,30 @@ function notify(): void {
   for (const waiter of waiters) waiter();
 }
 
+function observePrimarySocket(activeSocket: WebSocket): void {
+  activeSocket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString()) as ServerMessage;
+    messages.push(message);
+    if (message.type === "terminal.output") output += message.data;
+    notify();
+  });
+}
+
+async function waitForOpen(activeSocket: WebSocket): Promise<void> {
+  await new Promise<void>((resolveOpen, reject) => {
+    activeSocket.once("open", resolveOpen);
+    activeSocket.once("error", reject);
+  });
+}
+
+async function closeSocket(activeSocket: WebSocket): Promise<void> {
+  if (activeSocket.readyState === WebSocket.CLOSED) return;
+  await new Promise<void>((resolveClose) => {
+    activeSocket.once("close", resolveClose);
+    activeSocket.close();
+  });
+}
+
 async function waitUntil(predicate: () => boolean, description: string): Promise<void> {
   if (predicate()) return;
   await new Promise<void>((resolveWait, reject) => {
@@ -76,16 +100,8 @@ try {
   const port = await bridge.listen();
   assert.equal(bridge.fsReader.imagePath, bridge.qemu.getFilesystemPath());
   socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
-  socket.on("message", (raw) => {
-    const message = JSON.parse(raw.toString()) as ServerMessage;
-    messages.push(message);
-    if (message.type === "terminal.output") output += message.data;
-    notify();
-  });
-  await new Promise<void>((resolveOpen, reject) => {
-    socket?.once("open", resolveOpen);
-    socket?.once("error", reject);
-  });
+  observePrimarySocket(socket);
+  await waitForOpen(socket);
 
   socket.send(JSON.stringify({ type: "qemu.start" }));
   await waitUntil(
@@ -194,6 +210,25 @@ try {
     + `/ ${lastStatus.totalPages} total: PASS`,
   );
 
+  const bulkOutputOffset = output.length;
+  const bulkCommands = Array.from(
+    { length: 80 },
+    (_, index) => `echo web-bulk-${index.toString().padStart(2, "0")}`,
+  );
+  for (const command of bulkCommands) {
+    const commandOffset = output.length;
+    socket.send(JSON.stringify({ type: "terminal.input", data: `${command}\r` }));
+    await waitUntil(
+      () => output.slice(commandOffset).includes(`\r\n${command.slice(5)}\r\n`)
+        && output.slice(commandOffset).endsWith("$ "),
+      `bulk terminal result for ${command}`,
+    );
+  }
+  const bulkOutput = output.slice(bulkOutputOffset);
+  assert.ok((bulkOutput.match(/\$ /g) ?? []).length >= bulkCommands.length);
+  for (const command of bulkCommands) assert.ok(bulkOutput.includes(command.slice(5)));
+  console.log("Large terminal output (80 real Shell commands) over WebSocket: PASS");
+
   const refreshedMessages: ServerMessage[] = [];
   const refreshedSocket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   refreshedSocket.on("message", (raw) => {
@@ -216,6 +251,23 @@ try {
   assert.ok(!refreshedMessages.some((message) => message.type === "terminal.output"));
   refreshedSocket.close();
   console.log("Page refresh state replay from current Host/QEMU/fs.img state: PASS");
+
+  await closeSocket(socket);
+  const reconnectStatusCount = messages.filter(
+    (message) => message.type === "qemu.status" && message.status === "running",
+  ).length;
+  socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  observePrimarySocket(socket);
+  await waitForOpen(socket);
+  socket.send(JSON.stringify({ type: "state.refresh" }));
+  await waitUntil(
+    () => messages.filter(
+      (message) => message.type === "qemu.status" && message.status === "running",
+    ).length > reconnectStatusCount,
+    "QEMU state after WebSocket reconnect",
+  );
+  await runCommand("echo reconnected", "\r\nreconnected\r\n");
+  console.log("WebSocket disconnect/reconnect with continued real terminal I/O: PASS");
 
   const restartOutputOffset = output.length;
   const startingCount = messages.filter(
