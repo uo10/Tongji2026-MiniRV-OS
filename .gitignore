@@ -31,3 +31,9 @@ LOG.md
 
 # Local manual acceptance guide (never commit)
 /AB_SYSTEM_MANUAL_TEST.md
+
+# Local presentation generation and inspection artifacts
+/.ppt-build/
+/.ppt-template-build/
+*.pptx.inspect.ndjson
+/tmp-qemu-wrapper.cpp

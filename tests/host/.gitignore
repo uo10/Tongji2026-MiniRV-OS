@@ -12,6 +12,9 @@ test-file-objects
 test-process-io
 test-file-syscalls
 test-user-runtime
+test-user-syscall
+test-ls
+test-fs-journal
 test-shell-parser
 minirv-*
 
