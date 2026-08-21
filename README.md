@@ -50,7 +50,37 @@ flush/barrier；Web 与 Host Bridge 不属于本阶段。
 生产基线之上增加独立展示层。
 
 `demo-server/` 提供 Node.js + TypeScript Host Bridge，`web/` 提供 Vue 3、Vite 和
-xterm.js 六区域页面。启动方式如下：
+xterm.js 六区域页面。
+
+### 运行环境要求
+
+本项目的 MiniRV-OS 构建、QEMU 运行、整机测试和 Web 端到端测试均在 **WSL2**
+环境中完成。推荐在 Windows 的 WSL2 Linux 发行版内执行本文全部命令，不要混用
+Windows 侧的 Node.js、QEMU 或 RISC-V 工具链路径；Windows 浏览器通常可直接通过
+WSL2 的 localhost 转发访问 Web 页面。
+
+| 环境或工具 | 要求 | 当前已验证环境 |
+| --- | --- | --- |
+| WSL | WSL2 Linux 环境 | Linux `6.6.87.2-microsoft-standard-WSL2` |
+| Node.js | Vite 7 要求 `^20.19.0` 或 `>=22.12.0` | Node.js `26.1.0` |
+| npm | 使用对应 Node.js 发行版附带的 npm | npm `11.13.0` |
+| RISC-V 工具链 | 提供 `riscv64-unknown-elf-gcc`、`nm`、`readelf` | GCC `13.2.0` |
+| QEMU | 提供 `qemu-system-riscv64`，支持 `virt` 和 VirtIO block | QEMU `8.2.2` |
+| 其他构建工具 | GNU Make、宿主 C 编译器和 Python 3 | WSL2 Ubuntu 工具链 |
+| 浏览器 | 支持 WebSocket 的现代 Chrome、Edge 或 Firefox | Windows 浏览器访问 WSL2 localhost |
+
+Host Bridge 默认使用 `127.0.0.1:8080`，Vite 默认使用 `127.0.0.1:5173`；启动前需
+确保这两个端口未被占用。首次运行或依赖发生变化后，分别安装 Host Bridge 和前端
+依赖：
+
+```text
+npm install --prefix demo-server
+npm install --prefix web
+```
+
+### 启动方式
+
+所有命令均在 WSL2 内的项目根目录执行：
 
 ```text
 make kernel fs-image
